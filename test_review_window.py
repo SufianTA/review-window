@@ -371,6 +371,40 @@ class CompareSamples(unittest.TestCase):
                 self.assertEqual(main(), 0)
                 return json.loads(out.getvalue())
 
+    def test_issue_and_api_links_follow_the_same_pull(self):
+        pr = dict(PR, html_url="https://github.com/Org/Project/pull/48")
+        before = compact([dict(pr=pr, reviews=[])])
+        for url in ("https://github.com/org/project/issues/48#issuecomment-123",
+                    "https://api.github.com/repos/org/project/pulls/48",
+                    "https://api.github.com/repos/org/project/issues/48?view=all"):
+            with self.subTest(url=url):
+                after = [dict(pr=dict(PR, html_url=url), reviews=[review()])]
+                result = self.compare(before, after)
+                self.assertEqual(result["only_before"], [])
+                self.assertEqual(result["only_after"], [])
+                self.assertEqual(result["changed"], [
+                    {"pr": url, "before": "waiting", "after": "reviewed"}])
+
+    def test_cross_endpoint_duplicate_cannot_skew_median(self):
+        from review_window import replay
+        urls = ["https://github.com/org/project/issues/48",
+                "https://api.github.com/repos/ORG/project/pulls/48"]
+        rows = [dict(pr=dict(PR, html_url=url), reviews=[]) for url in urls]
+        with patch("sys.stdin", StringIO(json.dumps(rows))):
+            with self.assertRaisesRegex(ValueError, "duplicate pull request"):
+                replay(["-"])
+
+    def test_review_and_comment_ids_are_not_pull_numbers(self):
+        from review_window import replay
+        urls = ["https://github.com/org/project/pull/48",
+                "https://api.github.com/repos/org/project/issues/comments/48",
+                "https://api.github.com/repos/org/project/pulls/comments/48",
+                "https://github.com/org/project/issues/48-interview",
+                "https://github.com/other/project/issues/48"]
+        rows = [dict(pr=dict(PR, html_url=url), reviews=[]) for url in urls]
+        with patch("sys.stdin", StringIO(json.dumps(rows))):
+            self.assertEqual(replay(["-"]), compact(rows))
+
     def test_page_turnover_is_not_a_closure(self):
         before = [{"pr": dict(PR, html_url=f"url/{i}"), "reviews": []} for i in range(4)]
         after = [before[1],

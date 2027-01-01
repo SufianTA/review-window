@@ -207,10 +207,17 @@ def changes(pairs, since, as_of):
 
 
 def _pull_key(url):
-    """Treat links to different tabs or comments on one GitHub PR as duplicates."""
+    """GitHub assigns a pull request the same number in the issue tracker."""
     url = url.strip().casefold()
-    match = re.match(r"https?://github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+(?=[/?#]|$)", url)
-    return match.group(0).replace("http://", "https://", 1) if match else url
+    for prefix, kind in ((r"github\.com", "pull"), (r"api\.github\.com/repos", "pulls")):
+        match = re.match(
+            rf"https?://{prefix}/([^/?#]+/[^/?#]+)/(?:{kind}|issues)/([0-9]+)(?=[/?#]|$)",
+            url,
+        )
+        if match:
+            repo, number = match.groups()
+            return f"https://github.com/{repo}/pull/{number}"
+    return url
 
 
 def replay(paths):
