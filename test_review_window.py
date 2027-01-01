@@ -595,3 +595,28 @@ class HeadStatus(unittest.TestCase):
                 self.assertEqual(main(), 2)
                 self.assertIn(reason, err.getvalue())
                 self.assertEqual(out.getvalue(), "")
+
+
+class ReviewOwnership(unittest.TestCase):
+    def sample(self, target):
+        sha = "a" * 40
+        pr = dict(PR, html_url="https://github.com/org/tool/pull/1", head={"sha": sha})
+        event = dict(review(), commit_id=sha, id=42, pull_request_url=target)
+        return [{"pr": pr, "reviews": [event]}]
+
+    def test_same_commit_on_another_pull_cannot_supply_evidence(self):
+        sample = self.sample("https://api.github.com/repos/org/tool/pulls/2")
+        with patch("sys.argv", ["review-window", "--head-status", "--evidence", "--replay", "-"]), \
+                patch("sys.stdin", StringIO(json.dumps(sample))), \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(main(), 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("different pull request", err.getvalue())
+
+    def test_wrong_repository_cannot_shorten_first_review_time(self):
+        with self.assertRaisesRegex(ValueError, "different pull request"):
+            summarize(self.sample("https://api.github.com/repos/other/tool/pulls/1"))
+
+    def test_equivalent_api_link_and_missing_field(self):
+        for url in ("https://api.github.com/repos/ORG/Tool/pulls/1", None):
+            self.assertEqual(summarize(self.sample(url))["reviewed"], 1)

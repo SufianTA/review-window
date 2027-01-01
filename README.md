@@ -48,6 +48,8 @@ To see why a request has a particular status, add `--evidence`:
 review-window OWNER/REPO --head-status --evidence --limit 10
 ```
 
+Two pull requests can point to the same commit. If a raw review includes GitHub's `pull_request_url`, it must identify the PR it appears under. A mismatch stops the report with exit code 2 before printing a first-review time or a misleading permalink. Samples without that field still work.
+
 The optional `evidence` field gives the review's commit ID, submission time and GitHub permalink. For `current`, it picks the latest review on the observed head, even if a newer review references another commit. For `other_commit`, it shows the latest qualifying review. For `unknown`, it shows the latest review missing a valid commit ID, or the latest qualifying review if the PR head itself is missing. Ties use the first review encountered. An unreviewed PR has null evidence.
 
 The link is null unless the PR has a canonical GitHub URL and the review has a positive integer ID. The bundled example omits IDs. The report never copies review bodies or author names. A permalink can identify the reviewer, so check the audience before sharing.
@@ -71,7 +73,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.9.0 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.9.1 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
