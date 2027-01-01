@@ -26,14 +26,26 @@ def fetch(repository, limit=10, read=get):
     if not 1 <= limit <= 30:
         raise ValueError("limit must be 1 to 30")
     pulls = read(f"{repository}/pulls?state=all&sort=created&direction=desc&per_page={limit}")
+    if not isinstance(pulls, list):
+        raise ValueError("expected a list of pull requests")
     for pr in pulls:
         if pr.get("draft"):
             continue
         reviews = []
+        seen_ids = set()
         for page in range(1, 12):
             items = read(f"{repository}/pulls/{int(pr['number'])}/reviews?per_page=100&page={page}")
+            if not isinstance(items, list):
+                raise ValueError(f"expected a list of reviews on #{pr['number']}, page {page}")
             if page == 11 and items:
                 raise ValueError(f"more than 1000 reviews on #{pr['number']}")
+            # Overlapping pages can hide missing reviews. Do not silently deduplicate.
+            for item in items:
+                review_id = item.get("id")
+                if review_id is not None:
+                    if review_id in seen_ids:
+                        raise ValueError(f"duplicate review ID on #{pr['number']}, page {page}")
+                    seen_ids.add(review_id)
             reviews.extend(items)
             if len(items) < 100:
                 break
@@ -82,6 +94,8 @@ def windows(pairs):
     else:
         for pair in pairs:
             if not pair["pr"].get("draft"):
+                if not isinstance(pair["reviews"], (list, tuple)):
+                    raise ValueError("expected a list of reviews in the sample")
                 yield _window(pair["pr"], pair["reviews"])
 
 

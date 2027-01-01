@@ -244,6 +244,42 @@ class Reviews(unittest.TestCase):
             list(fetch("org/repo", read=lambda _: next(pages)))
         self.assertIsNone(next(pages, None))
 
+    def test_invalid_live_pages_do_not_publish_partial_counts(self):
+        for payloads in [[{}], [[PR], {}], [[PR], [review()] * 100, ""]]:
+            with self.subTest(pages=len(payloads)), TemporaryDirectory() as root:
+                saved = Path(root) / "partial.json"
+                args = ["review-window", "org/repo", "--save", str(saved)]
+                with patch("sys.argv", args), patch("urllib.request.urlopen") as urlopen, \
+                        redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+                    response = urlopen.return_value.__enter__.return_value
+                    response.read.side_effect = [json.dumps(page).encode() for page in payloads]
+                    self.assertEqual(main(), 2)
+                    self.assertIn("expected a list", err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertFalse(saved.exists())
+
+    def test_empty_lists_are_valid(self):
+        self.assertEqual(summarize(fetch("org/repo", read=lambda _: []))["eligible"], 0)
+        pages = iter([[PR], []])
+        self.assertEqual(summarize(fetch("org/repo", read=lambda _: next(pages)))["waiting"], 1)
+
+    def test_reject_overlapping_review_pages_by_id(self):
+        first = [dict(review(), id=i) for i in range(100)]
+        pages = iter([[PR], first, [dict(review(), id=99)]])
+        with self.assertRaisesRegex(ValueError, "duplicate review ID on #1"):
+            list(fetch("org/repo", read=lambda _: next(pages)))
+
+    def test_same_person_can_submit_multiple_reviews(self):
+        pages = iter([[PR], [dict(review(4), id=11), dict(review(3), id=12)]])
+        result = summarize(fetch("org/repo", read=lambda _: next(pages)))
+        self.assertEqual(result["median_hours_among_reviewed"], 2)
+
+    def test_raw_replay_does_not_treat_empty_object_as_no_reviews(self):
+        from review_window import replay
+        sample = json.dumps([{"pr": PR, "reviews": {}}])
+        with patch("sys.stdin", StringIO(sample)), self.assertRaisesRegex(ValueError, "expected a list"):
+            replay(["-"])
+
     def test_truncated_response_never_creates_a_sample(self):
         from http.client import IncompleteRead
         with TemporaryDirectory() as tmp:
