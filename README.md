@@ -42,6 +42,16 @@ review-window --head-status --reviewer rob --replay example.json
 
 The filter matches a GitHub login without regard to case. It keeps the same set of pull requests. In this mode, `unreviewed` means the selected login has no qualifying review in the sample. A renamed account may no longer match saved data. The report omits reviewer names and review text.
 
+To see why a request has a particular status, add `--evidence`:
+
+```sh
+review-window OWNER/REPO --head-status --evidence --limit 10
+```
+
+The optional `evidence` field gives the review's commit ID, submission time and GitHub permalink. For `current`, it picks the latest review on the observed head, even if a newer review references another commit. For `other_commit`, it shows the latest qualifying review. For `unknown`, it shows the latest review missing a valid commit ID, or the latest qualifying review if the PR head itself is missing. Ties use the first review encountered. An unreviewed PR has null evidence.
+
+The link is null unless the PR has a canonical GitHub URL and the review has a positive integer ID. The bundled example omits IDs. The report never copies review bodies or author names. A permalink can identify the reviewer, so check the audience before sharing.
+
 A comment or dismissed review can match. A match says nothing about approval or the reviewer's identity. GitHub can change between API calls. Check the reported head against the live request before acting. The output contains URLs, observed head SHAs, statuses and counts.
 
 Offline use requires raw PR and review pairs with `pr.head.sha` and `reviews[].commit_id` for a definitive match. Keep raw data private. Compact samples deliberately omit commit IDs, so this mode rejects them and cannot be combined with historical cutoffs, comparisons or saving.
@@ -61,7 +71,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.8.0 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.9.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.

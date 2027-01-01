@@ -447,6 +447,55 @@ class CompareSamples(unittest.TestCase):
 
 
 class HeadStatus(unittest.TestCase):
+    def test_evidence_prefers_latest_matching_review_over_newer_other_commit(self):
+        pair = self.pair(
+            dict(review(6), id=60, commit_id="b"*40),
+            dict(review(4), id=40, commit_id="A"*40, body="private",
+                 html_url="https://example.invalid/private"),
+            dict(review(3), id=30, commit_id="a"*40),
+            dict(review(7), id=70, commit_id=None),
+            html_url="https://github.com/Org/Tool/pull/2")
+        report = self.report([pair], "--evidence")
+        self.assertEqual(report["pulls"][0]["evidence"], {
+            "commit_id": "a"*40, "submitted_at": "2026-02-01T04:00:00+00:00",
+            "url": "https://github.com/Org/Tool/pull/2#pullrequestreview-40"})
+        self.assertNotIn("private", json.dumps(report))
+        self.assertNotIn("alex", json.dumps(report))
+        self.assertNotIn("evidence", self.report([pair])["pulls"][0])
+
+    def test_evidence_respects_reviewer_and_exclusions(self):
+        pair = self.pair(dict(review(5, login="blair"), id=5, commit_id="a"*40),
+                         dict(review(4, state="PENDING"), id=4, commit_id="a"*40),
+                         dict(review(3), id=3, commit_id="b"*40),
+                         html_url="https://github.com/org/repo/pull/3")
+        row = self.report([pair], "--reviewer", "Alex", "--evidence")["pulls"][0]
+        self.assertEqual(row["status"], "other_commit")
+        self.assertEqual(row["evidence"]["commit_id"], "b"*40)
+        self.assertTrue(row["evidence"]["url"].endswith("#pullrequestreview-3"))
+        empty = self.report([pair], "--evidence", "--reviewer", "other")
+        self.assertIsNone(empty["pulls"][0]["evidence"])
+
+    def test_evidence_explains_unknown_without_inventing_a_link(self):
+        pair = self.pair(dict(review(4), id=4, commit_id="b"*40),
+                         dict(review(2), id=True, commit_id="short"),
+                         html_url="https://github.com/org/repo/pull/3")
+        row = self.report([pair], "--evidence")["pulls"][0]
+        self.assertEqual(row["status"], "unknown")
+        self.assertEqual(row["evidence"], {"commit_id": None, "url": None,
+                                           "submitted_at": "2026-02-01T02:00:00+00:00"})
+        del pair["pr"]["head"]
+        row = self.report([pair], "--evidence")["pulls"][0]
+        self.assertEqual(row["status"], "unknown")
+        self.assertEqual(row["evidence"]["commit_id"], "b"*40)
+
+    def test_evidence_requires_head_mode(self):
+        with patch("sys.argv", ["review-window", "sample/repo", "--evidence"]), \
+                patch("review_window.fetch") as fetch_mock, redirect_stderr(StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                main()
+            self.assertIn("--evidence requires --head-status", err.getvalue())
+            fetch_mock.assert_not_called()
+
     def test_reviewer_distinguishes_two_revisions(self):
         pair = self.pair(dict(review(login="Alex"), commit_id="b"*40),
                          dict(review(login="Blair"), commit_id="a"*40))

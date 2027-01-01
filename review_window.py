@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.8",
+                                 headers={"User-Agent": "review-window/0.9",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -229,7 +229,15 @@ def _revision(value):
     return None
 
 
-def head_status(pairs, *, reviewer=None):
+def _review_link(url, review_id):
+    """Build a permalink only for a canonical GitHub pull and numeric review ID."""
+    if (type(review_id) is int and review_id > 0
+            and re.fullmatch(r"https://github\.com/[\w-]+/[\w.-]+/pull/[1-9][0-9]*", url)):
+        return f"{url}#pullrequestreview-{review_id}"
+    return None
+
+
+def head_status(pairs, *, reviewer=None, evidence=False):
     """Report observed review commits for open, non-draft requests."""
     if reviewer is not None:
         reviewer = reviewer.strip().casefold()
@@ -252,19 +260,31 @@ def head_status(pairs, *, reviewer=None):
         if not isinstance(pair["reviews"], (list, tuple)):
             raise ValueError("expected a list of reviews in the sample")
         head = _revision((pr.get("head") or {}).get("sha"))
-        commits = {_revision(event.get("commit_id"))
-                   for _, event in _eligible(pr, pair["reviews"])
-                   if reviewer is None or event["user"]["login"].casefold() == reviewer}
-        if not commits:
-            status = "unreviewed"
-        elif head and head in commits:
-            status = "current"
-        elif not head or None in commits:
-            status = "unknown"
-        else:
-            status = "other_commit"
+        # A confirmed match outweighs incomplete data. Missing revisions
+        # prevent us from concluding that every review was on another commit.
+        best = selected = None
+        status = "unreviewed"
+        for when, event in _eligible(pr, pair["reviews"]):
+            if reviewer is not None and event["user"]["login"].casefold() != reviewer:
+                continue
+            commit = _revision(event.get("commit_id"))
+            if head and head == commit:
+                rank, kind = 3, "current"
+            elif not head or not commit:
+                rank, kind = 2, "unknown"
+            else:
+                rank, kind = 1, "other_commit"
+            if best is None or (rank, when) > best:
+                best = rank, when
+                status = kind
+                if evidence:
+                    selected = {"commit_id": commit, "submitted_at": when.isoformat(),
+                                "url": _review_link(url, event.get("id"))}
         counts[status] += 1
-        rows.append({"pr": url, "head": head, "status": status})
+        row = {"pr": url, "head": head, "status": status}
+        if evidence:
+            row["evidence"] = selected
+        rows.append(row)
     return {"counts": counts, "pulls": rows}
 
 
@@ -347,7 +367,11 @@ def main():
                       help="check review commit IDs against each open PR head")
     parser.add_argument("--reviewer", metavar="LOGIN",
                         help="only count this login's reviews in --head-status")
+    parser.add_argument("--evidence", action="store_true",
+                        help="show the review supporting each --head-status result")
     args = parser.parse_args()
+    if args.evidence and not args.head_status:
+        parser.error("--evidence requires --head-status")
     if args.reviewer is not None and (not args.head_status or not args.reviewer.strip()):
         parser.error("--reviewer requires --head-status and a non-empty login")
     if args.head_status and any(x is not None for x in (args.compare, args.as_of, args.save)):
@@ -369,7 +393,7 @@ def main():
                 pairs = compact(pairs)
         cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
         if args.head_status:
-            result = head_status(pairs, reviewer=args.reviewer)
+            result = head_status(pairs, reviewer=args.reviewer, evidence=args.evidence)
         elif args.since is not None:
             result = changes(pairs, args.since, cutoff)
         elif args.as_of is not None or args.target_hours is not None:
