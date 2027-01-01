@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.7",
+                                 headers={"User-Agent": "review-window/0.8",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -229,8 +229,12 @@ def _revision(value):
     return None
 
 
-def head_status(pairs):
+def head_status(pairs, *, reviewer=None):
     """Report observed review commits for open, non-draft requests."""
+    if reviewer is not None:
+        reviewer = reviewer.strip().casefold()
+        if not reviewer:
+            raise ValueError("--reviewer requires a login")
     counts = dict(current=0, other_commit=0, unknown=0, unreviewed=0)
     rows = []
     seen = set()
@@ -249,7 +253,8 @@ def head_status(pairs):
             raise ValueError("expected a list of reviews in the sample")
         head = _revision((pr.get("head") or {}).get("sha"))
         commits = {_revision(event.get("commit_id"))
-                   for _, event in _eligible(pr, pair["reviews"])}
+                   for _, event in _eligible(pr, pair["reviews"])
+                   if reviewer is None or event["user"]["login"].casefold() == reviewer}
         if not commits:
             status = "unreviewed"
         elif head and head in commits:
@@ -340,7 +345,11 @@ def main():
     parser.add_argument("--save", metavar="FILE", help="write a new, minimal replay file")
     mode.add_argument("--head-status", action="store_true",
                       help="check review commit IDs against each open PR head")
+    parser.add_argument("--reviewer", metavar="LOGIN",
+                        help="only count this login's reviews in --head-status")
     args = parser.parse_args()
+    if args.reviewer is not None and (not args.head_status or not args.reviewer.strip()):
+        parser.error("--reviewer requires --head-status and a non-empty login")
     if args.head_status and any(x is not None for x in (args.compare, args.as_of, args.save)):
         parser.error("--head-status requires current data without --compare, --as-of or --save")
     if args.head_status and args.replay and args.limit is not None:
@@ -360,7 +369,7 @@ def main():
                 pairs = compact(pairs)
         cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
         if args.head_status:
-            result = head_status(pairs)
+            result = head_status(pairs, reviewer=args.reviewer)
         elif args.since is not None:
             result = changes(pairs, args.since, cutoff)
         elif args.as_of is not None or args.target_hours is not None:

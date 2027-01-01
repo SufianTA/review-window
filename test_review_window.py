@@ -447,8 +447,39 @@ class CompareSamples(unittest.TestCase):
 
 
 class HeadStatus(unittest.TestCase):
-    def report(self, pairs):
-        with patch("sys.argv", ["review-window", "--replay", "-", "--head-status"]), \
+    def test_reviewer_distinguishes_two_revisions(self):
+        pair = self.pair(dict(review(login="Alex"), commit_id="b"*40),
+                         dict(review(login="Blair"), commit_id="a"*40))
+        self.assertEqual(self.report([pair])["counts"]["current"], 1)
+        result = self.report([pair], "--reviewer", "aLeX")
+        self.assertEqual(result["counts"]["other_commit"], 1)
+        self.assertNotIn("alex", json.dumps(result).lower())
+        self.assertEqual(self.report([pair], "--reviewer", "blair")["counts"]["current"], 1)
+
+    def test_reviewer_does_not_include_self_or_pending(self):
+        pair = self.pair(dict(review(login="contributor"), commit_id="a"*40),
+                         dict(review(state="PENDING"), commit_id="a"*40),
+                         dict(review(login="other"), commit_id="a"*40))
+        for login in ("alex", "contributor", "missing"):
+            self.assertEqual(self.report([pair], "--reviewer", login)["counts"]["unreviewed"], 1)
+
+    def test_reviewer_missing_revision_is_unknown(self):
+        pair = self.pair(review(), dict(review(login="other"), commit_id="a"*40))
+        self.assertEqual(self.report([pair], "--reviewer", "alex")["counts"]["unknown"], 1)
+
+    def test_invalid_reviewer_flags_fail_before_fetch(self):
+        for flags in (["--reviewer", "alex"], ["--head-status", "--reviewer", "  "]):
+            with patch("sys.argv", ["review-window", "sample/repo", *flags]), \
+                    patch("review_window.fetch") as fetch_mock, redirect_stderr(StringIO()) as err:
+                with self.assertRaises(SystemExit) as exc:
+                    main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("--reviewer", err.getvalue())
+                fetch_mock.assert_not_called()
+
+
+    def report(self, pairs, *flags):
+        with patch("sys.argv", ["review-window", "--replay", "-", "--head-status", *flags]), \
                 patch("sys.stdin", StringIO(json.dumps(pairs))), \
                 redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(main(), 0, err.getvalue())
