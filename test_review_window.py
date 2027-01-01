@@ -1,5 +1,5 @@
 import unittest
-from review_window import fetch, first_review, summarize
+from review_window import fetch, first_review, snapshot, summarize
 
 PR = dict(number=1, html_url="example/1", created_at="2026-02-01T01:00:00Z",
           user={"login": "contributor"})
@@ -48,3 +48,30 @@ class Reviews(unittest.TestCase):
         for repo, limit in [("org/repo", 0), ("org/repo", 31), ("org/../repo", 1)]:
             with self.assertRaises(ValueError):
                 list(fetch(repo, limit, read=lambda path: self.fail(path)))
+
+    def test_replay_excludes_future_events(self):
+        future = "2026-02-01T08:00:00Z"
+        pairs = [dict(pr=dict(PR, closed_at=future), reviews=[review(7)]),
+                 dict(pr=dict(PR, created_at=future), reviews=[]),
+                 dict(pr=dict(PR, draft=True), reviews=[review(2)])]
+        result = snapshot(pairs, "2026-02-01T00:00:00-05:00", 3)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(result["queue"], [dict(pr="example/1", age_hours=4, status="overdue")])
+
+    def test_deadline_and_closure(self):
+        cutoff = "2026-02-01T05:00Z"
+        pairs = [dict(pr=PR, reviews=[review(3)]), dict(pr=PR, reviews=[review(5)]),
+                 dict(pr=dict(PR, closed_at=cutoff), reviews=[]),
+                 dict(pr=dict(PR, created_at="2026-02-01T03:00Z", html_url="new"), reviews=[]),
+                 dict(pr=PR, reviews=[review(kind="Bot")])]
+        result = snapshot(pairs, cutoff, 2)
+        self.assertEqual(result["counts"], dict(on_time=1, reviewed_late=1, pending=1,
+                                                 overdue=1, closed_without_review=1))
+        self.assertEqual([row["pr"] for row in result["queue"]], ["example/1", "new"])
+
+    def test_invalid_queue_inputs(self):
+        for target in [0, -1, float("nan"), float("inf")]:
+            with self.assertRaises(ValueError):
+                snapshot([], "2026-02-01T05:00Z", target)
+        with self.assertRaises(ValueError):
+            snapshot([], "2026-02-01T05:00")
