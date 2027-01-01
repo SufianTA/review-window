@@ -13,7 +13,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.3",
+                                 headers={"User-Agent": "review-window/0.4",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -153,11 +153,33 @@ def snapshot(pairs, as_of, target_hours=24):
             "eligible": sum(counts.values()), "counts": counts, "queue": queue}
 
 
+def replay(paths):
+    """Read all samples before reporting, so overlapping snapshots cannot skew the median."""
+    if paths.count("-") > 1:
+        raise ValueError("standard input can only be read once")
+    seen = set()
+    rows = []
+    for path in paths:
+        with open(path, encoding="utf-8") if path != "-" else nullcontext(sys.stdin) as source:
+            sample = json.load(source)
+        if not isinstance(sample, (list, dict)):
+            raise ValueError("expected a review sample")
+        for row in windows(sample):
+            _outcome(row)
+            url = row["html_url"].strip().casefold()
+            if url in seen:
+                raise ValueError(f"duplicate pull request in {path}: {row['html_url']}")
+            seen.add(url)
+            rows.append(row)
+    return {"format": "review-window/v1", "windows": rows}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("repository", nargs="?")
-    source.add_argument("--replay", metavar="FILE")
+    source.add_argument("--replay", metavar="FILE", action="append",
+                        help="read a saved sample, repeat for disjoint sets of pull requests")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--as-of", help="queue cutoff, including time zone, such as 2026-05-02T12:00Z")
     parser.add_argument("--target-hours", type=float, help="first review target, defaults to 24 in queue mode")
@@ -165,12 +187,11 @@ def main():
     args = parser.parse_args()
     try:
         if args.replay is not None:
-            with open(args.replay, encoding="utf-8") if args.replay != "-" else nullcontext(sys.stdin) as source:
-                pairs = json.load(source)
+            pairs = replay(args.replay)
         else:
             pairs = fetch(args.repository, args.limit)
-        if args.save is not None:
-            pairs = compact(pairs)
+            if args.save is not None:
+                pairs = compact(pairs)
         if args.as_of is not None or args.target_hours is not None:
             cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
             result = snapshot(pairs, cutoff, 24 if args.target_hours is None else args.target_hours)

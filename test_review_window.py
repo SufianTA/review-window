@@ -144,3 +144,55 @@ class Reviews(unittest.TestCase):
             with patch("sys.argv", argv), patch("sys.stdin", StringIO(json.dumps(sample))):
                 self.assertEqual(main(), 2)
             self.assertFalse(path.exists())
+
+    def test_combine_raw_and_compact_samples_without_network(self):
+        first = dict(pr=dict(PR, body="private note"), reviews=[review(2)])
+        other = dict(pr=dict(PR, html_url="other/1"), reviews=[])
+        with TemporaryDirectory() as root:
+            raw = Path(root) / "raw.json"
+            saved = Path(root) / "combined.json"
+            raw.write_text(json.dumps([first]))
+            args = ["review-window", "--replay", str(raw), "--replay", "-", "--save", str(saved)]
+            with patch("sys.argv", args), patch("review_window.fetch") as fetch_mock, \
+                    patch("sys.stdin", StringIO(json.dumps(compact([other])))), \
+                    redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(), 0)
+            fetch_mock.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue()), summarize([first, other]))
+            self.assertEqual(json.loads(saved.read_text()), compact([first, other]))
+            self.assertNotIn("private note", saved.read_text())
+
+    def test_queue_orders_requests_across_projects(self):
+        other = dict(PR, html_url="other/1", created_at="2026-02-01T00:00Z")
+        with TemporaryDirectory() as root:
+            paths = [Path(root) / name for name in ("first.json", "other.json")]
+            for path, pr in zip(paths, [PR, other]):
+                path.write_text(json.dumps([dict(pr=pr, reviews=[])]))
+            args = ["review-window", "--replay", str(paths[0]), "--replay", str(paths[1]),
+                    "--as-of", "2026-02-02T01:00Z"]
+            with patch("sys.argv", args), redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(), 0)
+            queue = json.loads(output.getvalue())["queue"]
+            self.assertEqual([(r["pr"], r["status"]) for r in queue],
+                             [("other/1", "overdue"), ("example/1", "pending")])
+
+    def test_overlap_never_saves_a_partial_sample(self):
+        with TemporaryDirectory() as root:
+            raw = Path(root) / "raw.json"
+            saved = Path(root) / "combined.json"
+            raw.write_text(json.dumps([dict(pr=PR, reviews=[])]))
+            conflicting = compact([dict(pr=PR, reviews=[review(3)])])
+            args = ["review-window", "--replay", str(raw), "--replay", "-", "--save", str(saved)]
+            with patch("sys.argv", args), patch("sys.stdin", StringIO(json.dumps(conflicting))), \
+                    redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+                self.assertEqual(main(), 2)
+            self.assertIn("duplicate pull request", err.getvalue())
+            self.assertFalse(saved.exists())
+            self.assertEqual(out.getvalue(), "")
+
+    def test_stdin_can_only_be_read_once(self):
+        with patch("sys.argv", ["review-window", "--replay", "-", "--replay", "-"]), \
+                patch("sys.stdin", StringIO("[]")), redirect_stderr(StringIO()) as err, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 2)
+        self.assertIn("standard input", err.getvalue())

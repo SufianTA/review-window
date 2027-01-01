@@ -31,7 +31,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.3.0 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.4.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
@@ -51,3 +51,15 @@ review-window --replay may.json --as-of 2026-05-02T12:00Z
 At the first cutoff all three are waiting. At the second, one has a review, one has closed and one is overdue. For a live sample, use `review-window OWNER/REPO --save sample.json`.
 
 The file holds each pull request URL and up to three timestamps (opened, closed and first eligible review). It omits titles, text and account records. URLs still identify the repository and pull request. The file covers the full sample even if you pass a cutoff. Existing files are left untouched. Replay accepts both this format and [raw fixtures](example.json).
+
+## One queue across repositories
+
+Save a sample from each project, then repeat `--replay` to see the oldest outstanding requests across both. The last command works offline.
+
+```sh
+review-window mitodl/mitxpro --limit 5 --save courses.json
+review-window mitodl/ocw-studio --limit 5 --save studio.json
+review-window --replay courses.json --replay studio.json --target-hours 24 --save combined.json
+```
+
+Each pull request gets one vote in the median. You can mix raw fixtures and saved samples and use `-` for standard input once. A repeated pull request URL, ignoring case and surrounding spaces, stops the command with exit code 2 before it prints a report or writes a file. Use separate invocations for overlapping snapshots of the same project.
