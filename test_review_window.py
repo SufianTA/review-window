@@ -1,5 +1,11 @@
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
-from review_window import fetch, first_review, snapshot, summarize
+from review_window import compact, fetch, first_review, main, snapshot, summarize
 
 PR = dict(number=1, html_url="example/1", created_at="2026-02-01T01:00:00Z",
           user={"login": "contributor"})
@@ -75,3 +81,66 @@ class Reviews(unittest.TestCase):
                 snapshot([], "2026-02-01T05:00Z", target)
         with self.assertRaises(ValueError):
             snapshot([], "2026-02-01T05:00")
+
+    def test_stable_identity_across_login_changes(self):
+        pr = dict(PR, user={"id": 5, "login": "new-name"})
+        renamed = review(login="old-name")
+        renamed["user"]["id"] = 5
+        self.assertEqual(first_review(pr, [renamed])["outcome"], "waiting")
+        reassigned = review(login="new-name")
+        reassigned["user"]["id"] = 6
+        self.assertEqual(first_review(pr, [reassigned])["outcome"], "reviewed")
+
+    def test_saved_sample_contains_only_window_fields(self):
+        pair = dict(pr=dict(PR, body="secret", title="hidden", closed_at="2026-02-01T06:00Z"),
+                    reviews=[review(1, kind="Bot"), review(4), review(3), review(2, login="contributor")])
+        saved = compact([pair, dict(pr=dict(PR, draft=True), reviews=[])])
+        self.assertEqual(saved, {"format": "review-window/v1", "windows": [{
+            "html_url": "example/1", "created_at": "2026-02-01T01:00:00Z",
+            "closed_at": "2026-02-01T06:00Z", "first_review_at": "2026-02-01T03:00:00+00:00"
+        }]})
+
+    def test_replay_at_earlier_cutoffs(self):
+        pairs = [dict(pr=PR, reviews=[review(3)]),
+                 dict(pr=dict(PR, closed_at="2026-02-01T04:00Z"), reviews=[]),
+                 dict(pr=dict(PR, created_at="2026-02-01T04:00Z"), reviews=[])]
+        saved = compact(iter(pairs))
+        self.assertEqual(summarize(pairs), summarize(saved))
+        for hour in range(6):
+            cutoff = f"2026-02-01T0{hour}:00Z"
+            self.assertEqual(snapshot(saved, cutoff, 1), snapshot(pairs, cutoff, 1))
+
+    def test_reject_inconsistent_history(self):
+        for data in [
+            {"format": "review-window/v2", "windows": []},
+            {"format": "review-window/v1", "windows": [
+                {**PR, "closed_at": None, "first_review_at": "2026-01-01T12:00Z"}]},
+            {"format": "review-window/v1", "windows": [
+                {**PR, "closed_at": PR["created_at"], "first_review_at": "2026-02-01T02:00Z"}]},
+        ]:
+            with self.assertRaises(ValueError):
+                summarize(data)
+
+    def test_save_live_sample_and_refuse_overwrite(self):
+        pair = dict(pr=PR, reviews=[review(3)])
+        with TemporaryDirectory() as root, redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+            path = Path(root) / "saved.json"
+            argv = ["review-window", "org/project", "--save", str(path), "--as-of", "2026-02-01T02:00Z"]
+            with patch("sys.argv", argv), patch("review_window.fetch", return_value=[pair]):
+                self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(output.getvalue())["counts"]["pending"], 1)
+            self.assertEqual(summarize(json.loads(path.read_text())), summarize([pair]))
+            before = path.read_bytes()
+            with patch("sys.argv", argv), patch("review_window.fetch", return_value=[]):
+                self.assertEqual(main(), 2)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_invalid_future_sample_never_saved(self):
+        with TemporaryDirectory() as root, redirect_stderr(StringIO()):
+            path = Path(root) / "saved.json"
+            argv = ["review-window", "--replay", "-", "--save", str(path), "--as-of", "2025-01-01T00:00Z"]
+            sample = compact([dict(pr=PR, reviews=[])])
+            sample["windows"][0]["closed_at"] = "invalid"
+            with patch("sys.argv", argv), patch("sys.stdin", StringIO(json.dumps(sample))):
+                self.assertEqual(main(), 2)
+            self.assertFalse(path.exists())

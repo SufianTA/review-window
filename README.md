@@ -18,11 +18,11 @@ The fixture gives one reviewed, one waiting and one closed without review. The m
 
 ## What counts
 
-The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. If the author's account has been deleted, the self-review filter may be incomplete.
+The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. The self-review check compares account IDs when available, so a renamed author is still recognized. Otherwise it compares logins without regard to case. If the author's account has been deleted, the self-review filter may be incomplete.
 
 The sample is the most recent 1–30 pull requests by creation date. It excludes current drafts but includes time spent in a draft before being marked ready. The closing timestamp bounds the review window for closed requests. Reopens are not modeled separately. Open, unreviewed requests have no artificial wait of zero. Use the counts to interpret the median. A sample this small is a starting point for inspecting individual reviews.
 
-The command reads GitHub's public REST API without a token. Each request uses one call for the list, then one or more per non-draft pull request. A failed or truncated request exits with status 2 instead of reporting a partial sample. Fetching does not persist a copy. For offline comparisons, supply JSON in the shape of [example.json](example.json).
+The command reads GitHub's public REST API without a token. Each request uses one call for the list, then one or more per non-draft pull request. A failed or truncated request exits with status 2 instead of reporting a partial sample. No files are created unless you request a copy.
 
 ## Which reviews are overdue?
 
@@ -31,9 +31,23 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.2.0 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.3.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
 
 With a target but no cutoff, the command uses the current UTC time. With a cutoff but no target it uses 24 hours. Both options use elapsed hours, including weekends. Omitting both preserves the original summary. A cutoff ignores later openings, reviews and closures within the supplied sample. It cannot reconstruct former draft states, reopens or PRs missing from the sample. Use the same saved input when comparing two cutoffs.
+
+## Compare the same pull requests twice
+
+Fetching twice can change the sample if another pull request opens in between. Save it once and replay it offline. Pick two cutoffs within the period the sample covers.
+
+```sh
+review-window --replay example.json --save may.json
+review-window --replay may.json --as-of 2026-05-01T10:30Z
+review-window --replay may.json --as-of 2026-05-02T12:00Z
+```
+
+At the first cutoff all three are waiting. At the second, one has a review, one has closed and one is overdue. For a live sample, use `review-window OWNER/REPO --save sample.json`.
+
+The file holds each pull request URL and up to three timestamps (opened, closed and first eligible review). It omits titles, text and account records. URLs still identify the repository and pull request. The file covers the full sample even if you pass a cutoff. Existing files are left untouched. Replay accepts both this format and [raw fixtures](example.json).

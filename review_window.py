@@ -1,5 +1,6 @@
 """Measure the first human review on a bounded sample of public pull requests."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from math import isfinite
 import json
@@ -12,7 +13,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.2",
+                                 headers={"User-Agent": "review-window/0.3",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -45,36 +46,79 @@ def timestamp(text):
     return dt
 
 
-def first_review(pr, reviews, *, cutoff=None):
+def _window(pr, reviews):
     author = pr.get("user") or {}
     start = timestamp(pr["created_at"])
     closed = timestamp(pr["closed_at"]) if pr.get("closed_at") else None
-    if cutoff is not None and closed and closed > cutoff:
-        closed = None
     times = []
     for review in reviews:
         user = review.get("user") or {}
-        login = user.get("login", "").lower()
-        if (user.get("type") != "User" or not login or login.endswith("[bot]")
-                or login == author.get("login", "").lower()):
+        login = (user.get("login") or "").lower()
+        if author.get("id") is not None and user.get("id") is not None:
+            same_user = author["id"] == user["id"]
+        else:
+            same_user = login == (author.get("login") or "").lower()
+        if user.get("type") != "User" or not login or login.endswith("[bot]") or same_user:
             continue
         if review["state"] not in {"APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED"}:
             continue
         if not review.get("submitted_at"):
             continue
         when = timestamp(review["submitted_at"])
-        if cutoff is not None and when > cutoff:
-            continue
         if when >= start and (closed is None or when <= closed):
             times.append(when)
-    hours = (min(times) - start).total_seconds() / 3600 if times else None
+    return {"html_url": pr["html_url"], "created_at": pr["created_at"],
+            "closed_at": pr.get("closed_at"),
+            "first_review_at": min(times).isoformat() if times else None}
+
+
+def windows(pairs):
+    if isinstance(pairs, dict):
+        if pairs.get("format") != "review-window/v1" or not isinstance(pairs.get("windows"), list):
+            raise ValueError("unknown sample format")
+        for row in pairs["windows"]:
+            yield {key: row[key] for key in ("html_url", "created_at", "closed_at", "first_review_at")}
+    else:
+        for pair in pairs:
+            if not pair["pr"].get("draft"):
+                yield _window(pair["pr"], pair["reviews"])
+
+
+def compact(pairs):
+    """Keep only the first eligible event, with no review content or user objects."""
+    rows = list(windows(pairs))
+    for row in rows:
+        # A historical cutoff may hide malformed future events in the report.
+        _outcome(row)
+    return {"format": "review-window/v1", "windows": rows}
+
+
+def _outcome(pr, cutoff=None):
+    if not isinstance(pr["html_url"], str) or not pr["html_url"].strip():
+        raise ValueError("missing pull request URL")
+    start = timestamp(pr["created_at"])
+    closed = timestamp(pr["closed_at"]) if pr["closed_at"] is not None else None
+    first = timestamp(pr["first_review_at"]) if pr["first_review_at"] is not None else None
+    if closed and closed < start:
+        raise ValueError("closure before creation")
+    if first and (first < start or (closed and first > closed)):
+        raise ValueError("first review outside the pull request window")
+    if cutoff is not None:
+        if closed and closed > cutoff:
+            closed = None
+        if first and first > cutoff:
+            first = None
+    hours = (first - start).total_seconds() / 3600 if first else None
     return {"pr": pr["html_url"], "hours": hours,
-            "outcome": "reviewed" if times else ("closed_without_review" if closed else "waiting")}
+            "outcome": "reviewed" if first else ("closed_without_review" if closed else "waiting")}
+
+
+def first_review(pr, reviews, *, cutoff=None):
+    return _outcome(_window(pr, reviews), cutoff)
 
 
 def summarize(pairs):
-    rows = [first_review(pair["pr"], pair["reviews"]) for pair in pairs
-            if not pair["pr"].get("draft")]
+    rows = [_outcome(row) for row in windows(pairs)]
     hours = [r["hours"] for r in rows if r["hours"] is not None]
     return {"eligible": len(rows), "reviewed": len(hours),
             "waiting": sum(r["outcome"] == "waiting" for r in rows),
@@ -90,14 +134,11 @@ def snapshot(pairs, as_of, target_hours=24):
         raise ValueError("target hours must be finite and positive")
     counts = dict(on_time=0, reviewed_late=0, overdue=0, pending=0, closed_without_review=0)
     queue = []
-    for pair in pairs:
-        pr = pair["pr"]
-        if pr.get("draft"):
-            continue
+    for pr in windows(pairs):
         created = timestamp(pr["created_at"])
         if created > cutoff:
             continue
-        result = first_review(pr, pair["reviews"], cutoff=cutoff)
+        result = _outcome(pr, cutoff)
         if result["hours"] is not None:
             status = "on_time" if result["hours"] <= target_hours else "reviewed_late"
         elif result["outcome"] == "closed_without_review":
@@ -116,18 +157,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("repository", nargs="?")
-    source.add_argument("--replay", type=argparse.FileType("r", encoding="utf-8"))
+    source.add_argument("--replay", metavar="FILE")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--as-of", help="queue cutoff, including time zone, such as 2026-05-02T12:00Z")
     parser.add_argument("--target-hours", type=float, help="first review target, defaults to 24 in queue mode")
+    parser.add_argument("--save", metavar="FILE", help="write a new, minimal replay file")
     args = parser.parse_args()
     try:
-        pairs = json.load(args.replay) if args.replay else fetch(args.repository, args.limit)
+        if args.replay is not None:
+            with open(args.replay, encoding="utf-8") if args.replay != "-" else nullcontext(sys.stdin) as source:
+                pairs = json.load(source)
+        else:
+            pairs = fetch(args.repository, args.limit)
+        if args.save is not None:
+            pairs = compact(pairs)
         if args.as_of is not None or args.target_hours is not None:
             cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
             result = snapshot(pairs, cutoff, 24 if args.target_hours is None else args.target_hours)
         else:
             result = summarize(pairs)
+        if args.save is not None:
+            with open(args.save, "x", encoding="utf-8") as output:
+                json.dump(pairs, output, indent=2, allow_nan=False)
+                output.write("\n")
         print(json.dumps(result, indent=2, allow_nan=False))
     except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError) as exc:
         print(f"Review sample incomplete: {exc}", file=sys.stderr)
