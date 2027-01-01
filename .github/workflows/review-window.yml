@@ -23,14 +23,16 @@ jobs:
           python3 -m unittest -v
           python3 review_window.py --replay example.json --save "$RUNNER_TEMP/sample.json" > "$RUNNER_TEMP/summary.json"
           python3 review_window.py --replay "$RUNNER_TEMP/sample.json" | diff - "$RUNNER_TEMP/summary.json"
-          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -f Dockerfile -t ghcr.io/sufianta/review-window:0.5.1 .
-          docker run --rm --network none ghcr.io/sufianta/review-window:0.5.1 --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-          sed 's|example.org/pulls/|example.org/second/pulls/|g' example.json | docker run --rm --network none -i ghcr.io/sufianta/review-window:0.5.1 --replay example.json --replay - > "$RUNNER_TEMP/combined.json"
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -f Dockerfile -t ghcr.io/sufianta/review-window:0.6.0 .
+          docker run --rm --network none ghcr.io/sufianta/review-window:0.6.0 --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
+          sed 's|example.org/pulls/|example.org/second/pulls/|g' example.json | docker run --rm --network none -i ghcr.io/sufianta/review-window:0.6.0 --replay example.json --replay - > "$RUNNER_TEMP/combined.json"
           python3 -c 'import json, sys; s=json.load(open(sys.argv[1])); assert (s["eligible"], s["reviewed"], s["waiting"], s["closed_without_review"]) == (6, 2, 2, 2)' "$RUNNER_TEMP/combined.json"
-          docker run --rm --network none ghcr.io/sufianta/review-window:0.5.1 --replay example.json --since 2026-05-01T10:30Z --as-of 2026-05-01T12:00Z > "$RUNNER_TEMP/changes.json"
+          docker run --rm --network none ghcr.io/sufianta/review-window:0.6.0 --replay example.json --since 2026-05-01T10:30Z --as-of 2026-05-01T12:00Z > "$RUNNER_TEMP/changes.json"
           python3 -c 'import json, sys; r=json.load(open(sys.argv[1])); assert (r["waiting_before"], r["waiting_after"], len(r["reviewed"]), len(r["closed_without_review"])) == (3, 1, 1, 1)' "$RUNNER_TEMP/changes.json"
+          python3 -c 'import json; print(json.dumps(json.load(open("example.json"))[1:]))' | docker run --rm --network none -i ghcr.io/sufianta/review-window:0.6.0 --compare example.json - > "$RUNNER_TEMP/compare.json"
+          python3 -c 'import json, sys; assert json.load(open(sys.argv[1])) == {"only_before": ["https://example.org/pulls/1"], "only_after": [], "changed": [], "unchanged": 2}' "$RUNNER_TEMP/compare.json"
           rc=0
-          sed 's/"reviews": \[\]/"reviews": {}/' example.json | docker run --rm --network none -i ghcr.io/sufianta/review-window:0.5.1 --replay - > "$RUNNER_TEMP/invalid.out" 2> "$RUNNER_TEMP/invalid.err" || rc=$?
+          sed 's/"reviews": \[\]/"reviews": {}/' example.json | docker run --rm --network none -i ghcr.io/sufianta/review-window:0.6.0 --replay - > "$RUNNER_TEMP/invalid.out" 2> "$RUNNER_TEMP/invalid.err" || rc=$?
           test "$rc" = 2
           test ! -s "$RUNNER_TEMP/invalid.out"
           grep -F 'expected a list of reviews' "$RUNNER_TEMP/invalid.err"
@@ -39,4 +41,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push ghcr.io/sufianta/review-window:0.5.1
+          docker push ghcr.io/sufianta/review-window:0.6.0

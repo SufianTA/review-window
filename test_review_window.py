@@ -336,3 +336,56 @@ class QueueChanges(unittest.TestCase):
             self.assertEqual(main(), 2)
             self.assertEqual(out.getvalue(), "")
             self.assertIn("earlier", err.getvalue())
+
+
+class CompareSamples(unittest.TestCase):
+    def compare(self, before, after):
+        with TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old.json"
+            old.write_text(json.dumps(before), encoding="utf-8")
+            with patch("sys.argv", ["review-window", "--compare", str(old), "-"]), \
+                    patch("sys.stdin", StringIO(json.dumps(after))), \
+                    patch("urllib.request.urlopen", side_effect=AssertionError("offline")), \
+                    redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
+                self.assertEqual(main(), 0)
+                return json.loads(out.getvalue())
+
+    def test_page_turnover_is_not_a_closure(self):
+        before = [{"pr": dict(PR, html_url=f"url/{i}"), "reviews": []} for i in range(4)]
+        after = [before[1],
+                 {"pr": before[2]["pr"], "reviews": [review()]},
+                 {"pr": dict(before[3]["pr"], closed_at="2026-02-01T04:00Z"), "reviews": []},
+                 {"pr": dict(PR, html_url="url/4"), "reviews": []}]
+        report = self.compare(compact(before), after)
+        self.assertEqual(report, {
+            "only_before": ["url/0"], "only_after": ["url/4"], "unchanged": 1,
+            "changed": [
+                {"pr": "url/2", "before": "waiting", "after": "reviewed"},
+                {"pr": "url/3", "before": "waiting", "after": "closed_without_review"}]})
+
+    def test_reopen_and_tab_change(self):
+        url = "https://github.com/Org/Repo/pull/7"
+        old = dict(PR, html_url=url + "/files", closed_at="2026-02-01T04:00Z")
+        current = dict(PR, html_url=url.lower(), created_at="2026-01-31T20:00:00-05:00")
+        report = self.compare([{"pr": old, "reviews": []}],
+                              compact([{"pr": current, "reviews": []}]))
+        self.assertEqual(report["changed"], [{"pr": url.lower(),
+                         "before": "closed_without_review", "after": "waiting"}])
+
+    def test_reject_conflicting_identity_and_duplicates(self):
+        pair = {"pr": PR, "reviews": []}
+        other = dict(pair, pr=dict(PR, created_at="2026-01-01T00:00Z"))
+        with TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old.json"
+            old.write_text(json.dumps([pair]), encoding="utf-8")
+            for paths, data, message in [
+                    ([str(old), "-"], [other], "creation"),
+                    ([str(old), "-"], [pair, pair], "duplicate"),
+                    (["-", "-"], [pair], "standard input")]:
+                with self.subTest(message=message), \
+                        patch("sys.argv", ["review-window", "--compare", *paths]), \
+                        patch("sys.stdin", StringIO(json.dumps(data))), \
+                        redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(main(), 2)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn(message, err.getvalue())

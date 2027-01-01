@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.5",
+                                 headers={"User-Agent": "review-window/0.6",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -227,13 +227,43 @@ def replay(paths):
     return {"format": "review-window/v1", "windows": rows}
 
 
+def compare(before_path, after_path):
+    """Compare observed outcomes. A PR missing from a page may still be open."""
+    if before_path == after_path == "-":
+        raise ValueError("standard input can only be read once")
+
+    def index(path):
+        return {_pull_key(row["html_url"]): row for row in replay([path])["windows"]}
+
+    before, after = index(before_path), index(after_path)
+    changed = []
+    unchanged = 0
+    for key, row in after.items():
+        if key not in before:
+            continue
+        old = before[key]
+        if timestamp(old["created_at"]) != timestamp(row["created_at"]):
+            raise ValueError(f"conflicting creation times for {row['html_url']}")
+        previous = _outcome(old)["outcome"]
+        current = _outcome(row)["outcome"]
+        if previous == current:
+            unchanged += 1
+        else:
+            changed.append({"pr": row["html_url"], "before": previous, "after": current})
+    return {"only_before": [r["html_url"] for k, r in before.items() if k not in after],
+            "only_after": [r["html_url"] for k, r in after.items() if k not in before],
+            "changed": changed, "unchanged": unchanged}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("repository", nargs="?")
     source.add_argument("--replay", metavar="FILE", action="append",
                         help="read a saved sample, repeat for disjoint sets of pull requests")
-    parser.add_argument("--limit", type=int, default=10)
+    source.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="compare first-review outcomes in two saved samples")
+    parser.add_argument("--limit", type=int)
     parser.add_argument("--as-of", help="queue cutoff, including time zone, such as 2026-05-02T12:00Z")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--since", help="report queue changes after this timestamp through --as-of or now")
@@ -241,10 +271,16 @@ def main():
     parser.add_argument("--save", metavar="FILE", help="write a new, minimal replay file")
     args = parser.parse_args()
     try:
+        if args.compare is not None:
+            if any(option is not None for option in
+                   (args.as_of, args.since, args.limit, args.target_hours, args.save)):
+                parser.error("--compare takes only two sample paths")
+            print(json.dumps(compare(*args.compare), indent=2, allow_nan=False))
+            return 0
         if args.replay is not None:
             pairs = replay(args.replay)
         else:
-            pairs = fetch(args.repository, args.limit)
+            pairs = fetch(args.repository, 10 if args.limit is None else args.limit)
             if args.save is not None:
                 pairs = compact(pairs)
         cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()

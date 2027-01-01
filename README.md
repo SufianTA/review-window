@@ -31,7 +31,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.5.1 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.6.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
@@ -75,3 +75,15 @@ review-window --replay example.json --since 2026-05-01T10:30Z --as-of 2026-05-01
 Three requests were waiting at 10:30 UTC. The first received a review at 10:45, the third closed at noon without a review, and one was still waiting. The interval excludes its start and includes its end, so adjacent intervals count each event once. Omit `--as-of` to use the current time.
 
 The report lists URLs under `opened`, `reviewed` and `closed_without_review`. Add the number opened to `waiting_before`, then subtract the two exit counts to get `waiting_after`. The counts cover only the supplied sample. A live fetch can omit older requests, and the sample cannot reconstruct draft transitions or earlier closures of reopened requests.
+
+## Compare two saved samples
+
+When a busy project gets new pull requests, an older request can fall off the first page while it is still waiting. To see which outcomes actually changed, save two samples at different times and compare them offline.
+
+```sh
+review-window --compare morning.json evening.json
+```
+
+`only_before` and `only_after` list URLs that appear in just one sample. They say nothing about when a request opened or closed. For requests present in both, `changed` shows the previous and current first-review outcome and `unchanged` counts the rest. A reviewed request stays reviewed even if it later merges. A closure without review can change back to waiting if the request reopens. You cannot infer intermediate events from two observations.
+
+Pass a saved sample or raw fixture on either side, including `-` for one input. Matching uses the same URL rules as replay. A duplicate within either sample or conflicting creation times for the same URL stops the comparison with exit code 2. To measure a time interval within one sample, use `--since` instead.
