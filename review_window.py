@@ -2,6 +2,7 @@
 import argparse
 from contextlib import nullcontext
 from datetime import datetime, timezone
+from http.client import HTTPException
 from math import isfinite
 import json
 import re
@@ -29,13 +30,13 @@ def fetch(repository, limit=10, read=get):
         if pr.get("draft"):
             continue
         reviews = []
-        for page in range(1, 11):
+        for page in range(1, 12):
             items = read(f"{repository}/pulls/{int(pr['number'])}/reviews?per_page=100&page={page}")
+            if page == 11 and items:
+                raise ValueError(f"more than 1000 reviews on #{pr['number']}")
             reviews.extend(items)
             if len(items) < 100:
                 break
-        else:
-            raise ValueError(f"review pagination incomplete on #{pr['number']}")
         yield {"pr": pr, "reviews": reviews}
 
 
@@ -209,7 +210,7 @@ def main():
                 json.dump(pairs, output, indent=2, allow_nan=False)
                 output.write("\n")
         print(json.dumps(result, indent=2, allow_nan=False))
-    except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError) as exc:
+    except (KeyError, TypeError, ValueError, OSError, HTTPException, AttributeError, OverflowError) as exc:
         print(f"Review sample incomplete: {exc}", file=sys.stderr)
         return 2
     return 0

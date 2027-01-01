@@ -223,3 +223,37 @@ class Reviews(unittest.TestCase):
         rows = [dict(pr=dict(PR, html_url=url), reviews=[]) for url in urls]
         with patch("sys.stdin", StringIO(json.dumps(rows))):
             self.assertEqual(replay(["-"]), compact(rows))
+
+    def test_review_limit_includes_last_review(self):
+        pages = iter([[PR]] + [[review(kind="Bot")] * 100] * 9 +
+                     [[review(kind="Bot")] * 99 + [review()], []])
+        calls = []
+
+        def read(path):
+            calls.append(path)
+            return next(pages)
+
+        result = summarize(fetch("org/repo", read=read))
+        self.assertEqual(result["reviewed"], 1)
+        self.assertEqual(result["median_hours_among_reviewed"], 2)
+        self.assertTrue(calls[-1].endswith("per_page=100&page=11"))
+
+    def test_extra_review_rejects_the_sample(self):
+        pages = iter([[PR]] + [[review()] * 100] * 10 + [[review()]])
+        with self.assertRaisesRegex(ValueError, "more than 1000 reviews"):
+            list(fetch("org/repo", read=lambda _: next(pages)))
+        self.assertIsNone(next(pages, None))
+
+    def test_truncated_response_never_creates_a_sample(self):
+        from http.client import IncompleteRead
+        with TemporaryDirectory() as tmp:
+            saved = Path(tmp) / "partial.json"
+            args = ["review-window", "org/repo", "--save", str(saved)]
+            with patch("sys.argv", args), patch("urllib.request.urlopen") as urlopen, \
+                    redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+                response = urlopen.return_value.__enter__.return_value
+                response.read.side_effect = [json.dumps([PR]).encode(), IncompleteRead(b"[", 3)]
+                self.assertEqual(main(), 2)
+                self.assertIn("Review sample incomplete", err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                self.assertFalse(saved.exists())
