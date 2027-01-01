@@ -257,3 +257,46 @@ class Reviews(unittest.TestCase):
                 self.assertIn("Review sample incomplete", err.getvalue())
                 self.assertEqual(out.getvalue(), "")
                 self.assertFalse(saved.exists())
+
+
+class QueueChanges(unittest.TestCase):
+    def test_open_and_leave_inside_interval(self):
+        from review_window import changes
+        sample = [
+            dict(pr=PR, reviews=[review(3)]),
+            dict(pr=dict(PR, html_url="second", closed_at="2026-02-01T02:00Z"), reviews=[]),
+            dict(pr=dict(PR, html_url="third"), reviews=[]),
+            dict(pr=dict(PR, html_url="future", created_at="2026-02-01T04:00Z"), reviews=[]),
+        ]
+        report = changes(iter(sample), "2026-02-01T00:00Z", "2026-02-01T03:00Z")
+        self.assertEqual(report["waiting_before"], 0)
+        self.assertEqual(report["waiting_after"], 1)
+        self.assertEqual(report["opened"], ["example/1", "second", "third"])
+        self.assertEqual(report["reviewed"], ["example/1"])
+        self.assertEqual(report["closed_without_review"], ["second"])
+        self.assertEqual(report, changes(compact(sample), "2026-02-01T00:00Z", "2026-02-01T03:00Z"))
+
+    def test_adjacent_intervals_do_not_double_count_events(self):
+        from review_window import changes
+        sample = [dict(pr=dict(PR, closed_at="2026-02-01T04:00Z"), reviews=[review(3)])]
+        start, middle, end = "2026-02-01T01:00Z", "2026-02-01T04:00+01:00", "2026-02-02T00:00Z"
+        first, second = changes(sample, start, middle), changes(sample, middle, end)
+        self.assertEqual(first["opened"], [])
+        self.assertEqual(first["waiting_before"], 1)
+        self.assertEqual(first["reviewed"], ["example/1"])
+        self.assertEqual(second["reviewed"], [])
+        self.assertEqual(second["closed_without_review"], [])
+        self.assertEqual(first["waiting_after"], second["waiting_before"])
+
+    def test_cli_changes_and_invalid_range(self):
+        args = ["review-window", "--replay", "-", "--since", "2026-02-01T02:00Z", "--as-of"]
+        data = json.dumps([dict(pr=PR, reviews=[review(5)])])
+        with patch("sys.argv", args + ["2026-02-01T04:00Z"]), patch("sys.stdin", StringIO(data)), \
+                redirect_stdout(StringIO()) as out:
+            self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(out.getvalue())["waiting_after"], 1)
+        with patch("sys.argv", args + ["2026-02-01T01:00Z"]), patch("sys.stdin", StringIO(data)), \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(main(), 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("earlier", err.getvalue())

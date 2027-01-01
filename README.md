@@ -31,7 +31,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.4.2 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.5.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
@@ -63,3 +63,15 @@ review-window --replay courses.json --replay studio.json --target-hours 24 --sav
 ```
 
 Each pull request gets one vote in the median. You can mix raw fixtures and saved samples and use `-` for standard input once. A repeated pull request URL, ignoring case and surrounding spaces, stops the command with exit code 2 before it prints a report or writes a file. For github.com, a review link such as `/pull/48#pullrequestreview-123`, the Files tab and `/pull/48` all identify the same pull request. The URL in the saved sample stays intact. Use separate invocations for overlapping snapshots of the same project.
+
+## What changed between two checks?
+
+Use one sample for both cutoffs. This counts first reviews and closures without a review separately, even when a pull request entered and left the queue between checks.
+
+```sh
+review-window --replay example.json --since 2026-05-01T10:30Z --as-of 2026-05-01T12:00Z
+```
+
+Three requests were waiting at 10:30 UTC. The first received a review at 10:45, the third closed at noon without a review, and one was still waiting. The interval excludes its start and includes its end, so adjacent intervals count each event once. Omit `--as-of` to use the current time.
+
+The report lists URLs under `opened`, `reviewed` and `closed_without_review`. Add the number opened to `waiting_before`, then subtract the two exit counts to get `waiting_after`. The counts cover only the supplied sample. A live fetch can omit older requests, and the sample cannot reconstruct draft transitions or earlier closures of reopened requests.

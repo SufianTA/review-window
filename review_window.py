@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.4",
+                                 headers={"User-Agent": "review-window/0.5",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -154,6 +154,37 @@ def snapshot(pairs, as_of, target_hours=24):
             "eligible": sum(counts.values()), "counts": counts, "queue": queue}
 
 
+def changes(pairs, since, as_of):
+    """Account for entries and exits from the first-review queue in (since, as_of]."""
+    start, end = timestamp(since), timestamp(as_of)
+    if start >= end:
+        raise ValueError("--since must be earlier than --as-of")
+    opened, reviewed, closed = [], [], []
+    before = after = 0
+    for row in windows(pairs):
+        final = _outcome(row, end)
+        created = timestamp(row["created_at"])
+        if created > end:
+            continue
+        if created > start:
+            opened.append(final["pr"])
+        elif _outcome(row, start)["outcome"] == "waiting":
+            before += 1
+        else:
+            continue
+
+        if final["outcome"] == "reviewed":
+            reviewed.append(final["pr"])
+        elif final["outcome"] == "closed_without_review":
+            closed.append(final["pr"])
+        else:
+            after += 1
+
+    return {"since": start.isoformat(), "as_of": end.isoformat(),
+            "waiting_before": before, "waiting_after": after,
+            "opened": opened, "reviewed": reviewed, "closed_without_review": closed}
+
+
 def _pull_key(url):
     """Treat links to different tabs or comments on one GitHub PR as duplicates."""
     url = url.strip().casefold()
@@ -190,7 +221,9 @@ def main():
                         help="read a saved sample, repeat for disjoint sets of pull requests")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--as-of", help="queue cutoff, including time zone, such as 2026-05-02T12:00Z")
-    parser.add_argument("--target-hours", type=float, help="first review target, defaults to 24 in queue mode")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--since", help="report queue changes after this timestamp through --as-of or now")
+    mode.add_argument("--target-hours", type=float, help="first review target, defaults to 24 in queue mode")
     parser.add_argument("--save", metavar="FILE", help="write a new, minimal replay file")
     args = parser.parse_args()
     try:
@@ -200,8 +233,10 @@ def main():
             pairs = fetch(args.repository, args.limit)
             if args.save is not None:
                 pairs = compact(pairs)
-        if args.as_of is not None or args.target_hours is not None:
-            cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
+        cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
+        if args.since is not None:
+            result = changes(pairs, args.since, cutoff)
+        elif args.as_of is not None or args.target_hours is not None:
             result = snapshot(pairs, cutoff, 24 if args.target_hours is None else args.target_hours)
         else:
             result = summarize(pairs)
