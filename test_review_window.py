@@ -258,6 +258,27 @@ class Reviews(unittest.TestCase):
                     self.assertEqual(out.getvalue(), "")
                     self.assertFalse(saved.exists())
 
+    def test_invalid_number_cannot_fetch_another_pull_requests_reviews(self):
+        for number in (True, 1.9, 0, -1, "1"):
+            with self.subTest(number=number):
+                pages = iter([[dict(PR, number=number)], []])
+                with self.assertRaisesRegex(ValueError, "pull request number"):
+                    list(fetch("org/repo", read=lambda _: next(pages)))
+                self.assertEqual(next(pages), [])
+
+    def test_duplicate_live_pull_cannot_create_an_unreplayable_sample(self):
+        with TemporaryDirectory() as tmp:
+            saved = Path(tmp) / "sample.json"
+            args = ["review-window", "org/repo", "--save", str(saved)]
+            with patch("sys.argv", args), patch("urllib.request.urlopen") as urlopen, \
+                    redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+                response = urlopen.return_value.__enter__.return_value
+                response.read.side_effect = [json.dumps([PR, PR]).encode(), b"[]", b"[]"]
+                self.assertEqual(main(), 2)
+                self.assertIn("duplicate pull request", err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                self.assertFalse(saved.exists())
+
     def test_empty_lists_are_valid(self):
         self.assertEqual(summarize(fetch("org/repo", read=lambda _: []))["eligible"], 0)
         pages = iter([[PR], []])

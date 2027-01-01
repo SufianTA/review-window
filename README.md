@@ -22,7 +22,7 @@ The clock starts at creation. A review must be a submitted review by another acc
 
 The sample is the most recent 1–30 pull requests by creation date. It excludes current drafts but includes time spent in a draft before being marked ready. The closing timestamp bounds the review window for closed requests. Reopens are not modeled separately. Open, unreviewed requests have no artificial wait of zero. Use the counts to interpret the median. A sample this small is a starting point for inspecting individual reviews.
 
-The command reads GitHub's public REST API without a token. Each request uses one call for the list, then one or more per non-draft pull request. The live reader accepts up to 1,000 reviews per pull request, including bot reviews. If the tenth page is full, it checks one more page. An extra review or a failed or truncated request exits with status 2 instead of reporting a partial sample. A valid empty list means there were no results. An empty object or string is an invalid response and stops the report. Repeated review IDs in live pages also stop the report because a moving page boundary can hide reviews. Retry the sample if that happens. Different reviews by the same account are allowed. No files are created unless you request a copy.
+The command reads GitHub's public REST API without a token. Each request uses one call for the list, then one or more per non-draft pull request. The live reader accepts up to 1,000 reviews per pull request, including bot reviews. If the tenth page is full, it checks one more page. An extra review or a failed or truncated request exits with status 2 instead of reporting a partial sample. A valid empty list means there were no results. An empty object or string is an invalid response and stops the report. A non-draft pull request must have a positive integer number. Repeated pull request numbers would count the same work twice, so the live reader rejects them before saving a sample. Repeated review IDs in live pages also stop the report because a moving page boundary can hide reviews. Retry the sample if that happens. Different reviews by the same account are allowed. No files are created unless you request a copy.
 
 ## Which reviews are overdue?
 
@@ -31,7 +31,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.6.0 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.6.1 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.

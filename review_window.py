@@ -28,13 +28,20 @@ def fetch(repository, limit=10, read=get):
     pulls = read(f"{repository}/pulls?state=all&sort=created&direction=desc&per_page={limit}")
     if not isinstance(pulls, list):
         raise ValueError("expected a list of pull requests")
+    seen_numbers = set()
     for pr in pulls:
         if pr.get("draft"):
             continue
+        number = pr.get("number")
+        if type(number) is not int or number < 1:
+            raise ValueError("expected a positive integer pull request number")
+        if number in seen_numbers:
+            raise ValueError(f"duplicate pull request #{number}")
+        seen_numbers.add(number)
         reviews = []
         seen_ids = set()
         for page in range(1, 12):
-            items = read(f"{repository}/pulls/{int(pr['number'])}/reviews?per_page=100&page={page}")
+            items = read(f"{repository}/pulls/{number}/reviews?per_page=100&page={page}")
             if not isinstance(items, list):
                 raise ValueError(f"expected a list of reviews on #{pr['number']}, page {page}")
             if page == 11 and items:
