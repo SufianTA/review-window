@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "review-window"
+version = "0.1.0"
+description = "Time to first submitted human review, with unreviewed pull requests counted"
+requires-python = ">=3.10"
+readme = "README.md"
+
+[tool.setuptools]
+py-modules = ["review_window"]
+
+[project.scripts]
+review-window = "review_window:main"
+
+[project.urls]
+Source = "https://github.com/SufianTA/review-window"

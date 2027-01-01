@@ -1,2 +1,25 @@
-# review-window
-Measure time to first human review on public GitHub pull requests. Keep unreviewed work in the denominator and link each observation to its source.
+# Review Window
+
+Suppose three pull requests open at 10 a.m. One gets a review 45 minutes later. The second is still waiting, and the third closes with no review. Reporting a median of 45 minutes hides two of the three outcomes.
+
+Review Window prints all three counts alongside the conditional median and gives you the pull request URLs to check them.
+
+## Run it
+
+With Python 3.10 or newer, try the example or read the eight newest pull requests on a public repository.
+
+```sh
+python review_window.py --replay example.json
+python review_window.py Power-Agent/PowerMCP --limit 8
+python -m unittest -v
+```
+
+The fixture gives one reviewed, one waiting and one closed without review. The median among reviewed requests is 0.75 hours. To install the command in a virtual environment, run `python -m pip install .` and use `review-window OWNER/REPO`.
+
+## What counts
+
+The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. If the author's account has been deleted, the self-review filter may be incomplete.
+
+The sample is the most recent 1–30 pull requests by creation date. It excludes current drafts but includes time spent in a draft before being marked ready. The closing timestamp bounds the review window for closed requests. Reopens are not modeled separately. Open, unreviewed requests have no artificial wait of zero. Use the counts to interpret the median. A sample this small is a starting point for inspecting individual reviews.
+
+The command reads GitHub's public REST API without a token. Each request uses one call for the list, then one or more per non-draft pull request. A failed or truncated request exits with status 2 instead of reporting a partial sample. Fetching does not persist a copy. For offline comparisons, supply JSON in the shape of [example.json](example.json).
