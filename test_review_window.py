@@ -196,3 +196,30 @@ class Reviews(unittest.TestCase):
                 redirect_stdout(StringIO()):
             self.assertEqual(main(), 2)
         self.assertIn("standard input", err.getvalue())
+
+    def test_github_review_links_do_not_double_count_a_pull(self):
+        url = "https://github.com/Example/Project/pull/48"
+        with TemporaryDirectory() as root:
+            saved = Path(root) / "out.json"
+            path = Path(root) / "first.json"
+            path.write_text(json.dumps([dict(pr=dict(PR, html_url=url), reviews=[])]))
+            for suffix in ["#pullrequestreview-123", "/files", "/changes?diff=split", "/", "?w=1"]:
+                other = dict(PR, html_url=url.lower() + suffix)
+                sample = compact([dict(pr=other, reviews=[review(3)])])
+                args = ["review-window", "--replay", str(path), "--replay", "-", "--save", str(saved)]
+                with self.subTest(suffix=suffix), patch("sys.argv", args), \
+                        patch("sys.stdin", StringIO(json.dumps(sample))), \
+                        redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+                    self.assertEqual(main(), 2)
+                    self.assertIn("duplicate pull request", err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertFalse(saved.exists())
+
+    def test_distinct_pull_urls_are_preserved(self):
+        from review_window import replay
+        urls = ["https://github.com/org/one/pull/4/files", "https://github.com/org/one/pull/48",
+                "https://github.com/org/two/pull/4", "https://example.org/org/one/pull/4?a",
+                "https://example.org/org/one/pull/4?b"]
+        rows = [dict(pr=dict(PR, html_url=url), reviews=[]) for url in urls]
+        with patch("sys.stdin", StringIO(json.dumps(rows))):
+            self.assertEqual(replay(["-"]), compact(rows))

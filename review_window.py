@@ -1,4 +1,4 @@
-"""Measure the first human review on a bounded sample of public pull requests."""
+"""Measure the first qualifying GitHub review on a bounded sample of public pull requests."""
 import argparse
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -153,6 +153,13 @@ def snapshot(pairs, as_of, target_hours=24):
             "eligible": sum(counts.values()), "counts": counts, "queue": queue}
 
 
+def _pull_key(url):
+    """Treat links to different tabs or comments on one GitHub PR as duplicates."""
+    url = url.strip().casefold()
+    match = re.match(r"https?://github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+(?=[/?#]|$)", url)
+    return match.group(0).replace("http://", "https://", 1) if match else url
+
+
 def replay(paths):
     """Read all samples before reporting, so overlapping snapshots cannot skew the median."""
     if paths.count("-") > 1:
@@ -166,7 +173,7 @@ def replay(paths):
             raise ValueError("expected a review sample")
         for row in windows(sample):
             _outcome(row)
-            url = row["html_url"].strip().casefold()
+            url = _pull_key(row["html_url"])
             if url in seen:
                 raise ValueError(f"duplicate pull request in {path}: {row['html_url']}")
             seen.add(url)
