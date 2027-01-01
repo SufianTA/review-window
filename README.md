@@ -16,6 +16,28 @@ python -m unittest -v
 
 The fixture gives one reviewed, one waiting and one closed without review. The median among reviewed requests is 0.75 hours. To install the command in a virtual environment, run `python -m pip install .` and use `review-window OWNER/REPO`.
 
+## Which revisions have a review?
+
+A pull request can receive a review in 45 minutes and then change. To see whether a qualifying review references the head commit returned with the pull request, run:
+
+```sh
+review-window OWNER/REPO --head-status --limit 20
+review-window --head-status --replay example.json
+```
+
+In the example, the first request has a review on a different commit and the second has no qualifying reviews. The closed request is omitted. The original first-review time stays the same.
+
+| Status | Evidence for each open, non-draft request |
+| --- | --- |
+| `current` | At least one qualifying review references the observed head SHA. |
+| `other_commit` | Every qualifying review references a different SHA. |
+| `unknown` | There was a qualifying review, but no confirmed match and at least one missing or malformed SHA. |
+| `unreviewed` | No qualifying review appears in the sample. |
+
+A comment or dismissed review can match. A match says nothing about approval or the reviewer's identity. GitHub can change between API calls. Check the reported head against the live request before acting. The output contains URLs, observed head SHAs, statuses and counts.
+
+Offline use requires raw PR and review pairs with `pr.head.sha` and `reviews[].commit_id` for a definitive match. Keep raw data private. Compact samples deliberately omit commit IDs, so this mode rejects them and cannot be combined with historical cutoffs, comparisons or saving.
+
 ## What counts
 
 The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. The self-review check compares account IDs when available, so a renamed author is still recognized. Otherwise it compares logins without regard to case. If the author's account has been deleted, the self-review filter may be incomplete.
@@ -31,7 +53,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.6.2 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.7.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.

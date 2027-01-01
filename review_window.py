@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.6",
+                                 headers={"User-Agent": "review-window/0.7",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -66,11 +66,10 @@ def timestamp(text):
     return dt
 
 
-def _window(pr, reviews):
+def _eligible(pr, reviews):
     author = pr.get("user") or {}
     start = timestamp(pr["created_at"])
     closed = timestamp(pr["closed_at"]) if pr.get("closed_at") else None
-    times = []
     for review in reviews:
         user = review.get("user") or {}
         login = (user.get("login") or "").lower()
@@ -86,10 +85,14 @@ def _window(pr, reviews):
             continue
         when = timestamp(review["submitted_at"])
         if when >= start and (closed is None or when <= closed):
-            times.append(when)
+            yield when, review
+
+
+def _window(pr, reviews):
+    first = min((when for when, _ in _eligible(pr, reviews)), default=None)
     return {"html_url": pr["html_url"], "created_at": pr["created_at"],
             "closed_at": pr.get("closed_at"),
-            "first_review_at": min(times).isoformat() if times else None}
+            "first_review_at": first.isoformat() if first else None}
 
 
 def windows(pairs):
@@ -220,17 +223,69 @@ def _pull_key(url):
     return url
 
 
-def replay(paths):
+def _revision(value):
+    if isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{40}", value):
+        return value.lower()
+    return None
+
+
+def head_status(pairs):
+    """Report observed review commits for open, non-draft requests."""
+    counts = dict(current=0, other_commit=0, unknown=0, unreviewed=0)
+    rows = []
+    seen = set()
+    for pair in pairs:
+        pr = pair["pr"]
+        if pr.get("draft") or pr.get("closed_at") or pr.get("state") == "closed":
+            continue
+        url = pr["html_url"]
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("missing pull request URL")
+        key = _pull_key(url)
+        if key in seen:
+            raise ValueError(f"duplicate pull request: {url}")
+        seen.add(key)
+        if not isinstance(pair["reviews"], (list, tuple)):
+            raise ValueError("expected a list of reviews in the sample")
+        head = _revision((pr.get("head") or {}).get("sha"))
+        commits = {_revision(event.get("commit_id"))
+                   for _, event in _eligible(pr, pair["reviews"])}
+        if not commits:
+            status = "unreviewed"
+        elif head and head in commits:
+            status = "current"
+        elif not head or None in commits:
+            status = "unknown"
+        else:
+            status = "other_commit"
+        counts[status] += 1
+        rows.append({"pr": url, "head": head, "status": status})
+    return {"counts": counts, "pulls": rows}
+
+
+def _samples(paths):
     """Read all samples before reporting, so overlapping snapshots cannot skew the median."""
     if paths.count("-") > 1:
         raise ValueError("standard input can only be read once")
-    seen = set()
-    rows = []
     for path in paths:
         with open(path, encoding="utf-8") if path != "-" else nullcontext(sys.stdin) as source:
             sample = json.load(source)
         if not isinstance(sample, (list, dict)):
             raise ValueError("expected a review sample")
+        yield path, sample
+
+
+def _raw_pairs(paths):
+    for path, sample in _samples(paths):
+        if not isinstance(sample, list):
+            raise ValueError(f"--head-status needs raw PR and review data in {path}")
+        yield from sample
+
+
+def replay(paths):
+    seen = set()
+    rows = []
+    for path, sample in _samples(paths):
         for row in windows(sample):
             _outcome(row)
             url = _pull_key(row["html_url"])
@@ -283,7 +338,13 @@ def main():
     mode.add_argument("--since", help="report queue changes after this timestamp through --as-of or now")
     mode.add_argument("--target-hours", type=float, help="first review target, defaults to 24 in queue mode")
     parser.add_argument("--save", metavar="FILE", help="write a new, minimal replay file")
+    mode.add_argument("--head-status", action="store_true",
+                      help="check review commit IDs against each open PR head")
     args = parser.parse_args()
+    if args.head_status and any(x is not None for x in (args.compare, args.as_of, args.save)):
+        parser.error("--head-status requires current data without --compare, --as-of or --save")
+    if args.head_status and args.replay and args.limit is not None:
+        parser.error("--limit applies only to a live repository")
     try:
         if args.compare is not None:
             if any(option is not None for option in
@@ -292,13 +353,15 @@ def main():
             print(json.dumps(compare(*args.compare), indent=2, allow_nan=False))
             return 0
         if args.replay is not None:
-            pairs = replay(args.replay)
+            pairs = _raw_pairs(args.replay) if args.head_status else replay(args.replay)
         else:
             pairs = fetch(args.repository, 10 if args.limit is None else args.limit)
             if args.save is not None:
                 pairs = compact(pairs)
         cutoff = args.as_of if args.as_of is not None else datetime.now(timezone.utc).isoformat()
-        if args.since is not None:
+        if args.head_status:
+            result = head_status(pairs)
+        elif args.since is not None:
             result = changes(pairs, args.since, cutoff)
         elif args.as_of is not None or args.target_hours is not None:
             result = snapshot(pairs, cutoff, 24 if args.target_hours is None else args.target_hours)

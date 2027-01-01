@@ -444,3 +444,74 @@ class CompareSamples(unittest.TestCase):
                     self.assertEqual(main(), 2)
                     self.assertEqual(out.getvalue(), "")
                     self.assertIn(message, err.getvalue())
+
+
+class HeadStatus(unittest.TestCase):
+    def report(self, pairs):
+        with patch("sys.argv", ["review-window", "--replay", "-", "--head-status"]), \
+                patch("sys.stdin", StringIO(json.dumps(pairs))), \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(main(), 0, err.getvalue())
+            return json.loads(out.getvalue())
+
+    def pair(self, *events, **attrs):
+        return {"pr": dict(PR, head={"sha": "a"*40}, **attrs), "reviews": list(events)}
+
+    def test_later_push_does_not_reset_first_review(self):
+        pair = self.pair(dict(review(), commit_id="b"*40))
+        self.assertEqual(summarize([pair])["reviewed"], 1)
+        result = self.report([pair])
+        self.assertEqual(result["pulls"][0]["status"], "other_commit")
+        self.assertEqual(result["counts"]["other_commit"], 1)
+
+    def test_any_matching_review_counts_and_content_is_omitted(self):
+        pair = self.pair(dict(review(), commit_id="A"*40, body="private"), review(4),
+                         dict(review(5), commit_id="b"*40))
+        result = self.report([pair])
+        self.assertEqual(result["pulls"], [{"pr": "example/1", "head": "a"*40,
+                                             "status": "current"}])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("alex", json.dumps(result))
+
+    def test_missing_revision_is_not_evidence_of_a_push(self):
+        missing_head = self.pair(dict(review(), commit_id="a"*40))
+        del missing_head["pr"]["head"]
+        for pair in (self.pair(review(), dict(review(), commit_id="b"*40)),
+                     self.pair(dict(review(), commit_id="abcdef")), missing_head):
+            self.assertEqual(self.report([pair])["counts"]["unknown"], 1)
+
+    def test_no_historical_or_lossy_options(self):
+        for flags in (["--as-of", "2027-01-01T00:00Z"], ["--save", "-"],
+                      ["--since", "2026-01-01T00:00Z"], ["--target-hours", "24"]):
+            with patch("sys.argv", ["review-window", "sample/repo", "--head-status", *flags]), \
+                    patch("review_window.fetch") as read, redirect_stderr(StringIO()), \
+                    self.assertRaises(SystemExit) as error:
+                main()
+            self.assertEqual(error.exception.code, 2)
+            read.assert_not_called()
+
+    def test_window_filters_and_open_only(self):
+        pairs = [self.pair(review(kind="Bot"), review(login="contributor"), review(hour=0),
+                           review(state="PENDING")), self.pair(draft=True),
+                 self.pair(closed_at="2026-02-01T07:00:00Z")]
+        self.assertEqual(self.report(pairs)["counts"],
+                         {"unreviewed": 1, "current": 0, "other_commit": 0, "unknown": 0})
+
+    def test_live_input(self):
+        pair = self.pair(dict(review(state="DISMISSED"), commit_id="a"*40))
+        with patch("review_window.fetch", return_value=iter([pair])), \
+                patch("sys.argv", ["review-window", "sample/repo", "--head-status"]), \
+                redirect_stdout(StringIO()) as out:
+            self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(out.getvalue())["counts"]["current"], 1)
+
+    def test_bad_input_does_not_emit_partial_report(self):
+        pair = self.pair()
+        for sample, reason in [(compact([pair]), "raw"), ([pair, pair], "duplicate"),
+                               ([dict(pair, reviews={})], "list of reviews")]:
+            with patch("sys.argv", ["review-window", "--head-status", "--replay", "-"]), \
+                    patch("sys.stdin", StringIO(json.dumps(sample))), \
+                    redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+                self.assertIn(reason, err.getvalue())
+                self.assertEqual(out.getvalue(), "")

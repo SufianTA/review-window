@@ -7,7 +7,10 @@
       "user": {
         "login": "sam"
       },
-      "closed_at": null
+      "closed_at": null,
+      "head": {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
     },
     "reviews": [
       {
@@ -16,7 +19,8 @@
           "type": "User"
         },
         "state": "APPROVED",
-        "submitted_at": "2026-05-01T10:45:00Z"
+        "submitted_at": "2026-05-01T10:45:00Z",
+        "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       }
     ]
   },
