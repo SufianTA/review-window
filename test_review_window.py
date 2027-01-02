@@ -534,6 +534,23 @@ class CompareSamples(unittest.TestCase):
 
 
 class HeadStatus(unittest.TestCase):
+    def test_evidence_recovers_exported_review_ids(self):
+        url = "https://github.com/Org/Tool/pull/7"
+        for fields in ({"id": "42"}, {"html_url": url.lower() + "#pullrequestreview-42"}):
+            with self.subTest(fields=fields):
+                pair = self.pair(dict(review(4), commit_id="a"*40, **fields), html_url=url)
+                row = self.report([pair], "--evidence")["pulls"][0]
+                self.assertEqual(row["evidence"]["url"], url + "#pullrequestreview-42")
+
+    def test_evidence_does_not_echo_unverified_links_or_invalid_ids(self):
+        url = "https://github.com/org/tool/pull/7"
+        for fields in ({"id": "0"}, {"id": "0042"}, {"id": "42 "}, {"id": "４２"},
+                       {"html_url": url + "#pullrequestreview-0"},
+                       {"html_url": "https://example.org/pull/7#pullrequestreview-42"}):
+            with self.subTest(fields=fields):
+                pair = self.pair(dict(review(4), commit_id="a"*40, **fields), html_url=url)
+                self.assertIsNone(self.report([pair], "--evidence")["pulls"][0]["evidence"]["url"])
+
     def test_evidence_prefers_latest_matching_review_over_newer_other_commit(self):
         pair = self.pair(
             dict(review(6), id=60, commit_id="b"*40),

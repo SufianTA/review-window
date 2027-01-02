@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.10.4",
+                                 headers={"User-Agent": "review-window/0.11.0",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -26,7 +26,7 @@ def _review_permalink(review):
                         link.strip(), re.IGNORECASE)
 
 
-def _check_review_id(review, seen_ids, location):
+def _review_id(review):
     review_id = review.get("id")
     if review_id is None:
         match = _review_permalink(review)
@@ -36,6 +36,13 @@ def _check_review_id(review, seen_ids, location):
     # A raw export can preserve only the link or serialize the ID as text.
     if type(review_id) is int:
         review_id = str(review_id)
+    return review_id
+
+
+def _check_review_id(review, seen_ids, location):
+    review_id = _review_id(review)
+    if review_id is None:
+        return
     # JSON booleans are not numeric IDs, even though True == 1 in Python.
     key = (type(review_id), review_id)
     if key in seen_ids:
@@ -300,7 +307,7 @@ def _revision(value):
 
 def _review_link(url, review_id):
     """Build a permalink only for a canonical GitHub pull and numeric review ID."""
-    if (type(review_id) is int and review_id > 0
+    if (isinstance(review_id, str) and re.fullmatch(r"[1-9][0-9]*", review_id)
             and re.fullmatch(r"https://github\.com/[\w-]+/[\w.-]+/pull/[1-9][0-9]*", url)):
         return f"{url}#pullrequestreview-{review_id}"
     return None
@@ -343,7 +350,7 @@ def head_status(pairs, *, reviewer=None, evidence=False):
                 status = kind
                 if evidence:
                     selected = {"commit_id": commit, "submitted_at": when.isoformat(),
-                                "url": _review_link(url, event.get("id"))}
+                                "url": _review_link(url, _review_id(event))}
         counts[status] += 1
         row = {"pr": url, "head": head, "status": status}
         if evidence:

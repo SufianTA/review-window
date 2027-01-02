@@ -52,7 +52,7 @@ Two pull requests can point to the same commit. When replaying raw reviews, Revi
 
 The optional `evidence` field gives the review's commit ID, submission time and GitHub permalink. For `current`, it picks the latest review on the observed head, even if a newer review references another commit. For `other_commit`, it shows the latest qualifying review. For `unknown`, it shows the latest review missing a valid commit ID, or the latest qualifying review if the PR head itself is missing. Ties use the first review encountered. An unreviewed PR has null evidence.
 
-The link is null unless the PR has a canonical GitHub URL and the review has a positive integer ID. The bundled example omits IDs. The report never copies review bodies or author names. A permalink can identify the reviewer, so check the audience before sharing.
+The link requires a canonical GitHub PR URL and a positive review ID. Starting with 0.11.0, an export can store the ID as an integer or a decimal string without leading zeros. If the ID is missing, a GitHub review permalink on the same PR can supply it. The report rebuilds the link from the PR URL and the ID. Without either source of the ID, the link is null. The bundled example omits IDs. The report never copies review bodies or author names. A permalink can identify the reviewer, so check the audience before sharing.
 
 A comment or dismissed review can match. A match says nothing about approval or the reviewer's identity. GitHub can change between API calls. Check the reported head against the live request before acting. The output contains URLs, observed head SHAs, statuses and counts.
 
@@ -73,7 +73,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.10.4 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.11.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
