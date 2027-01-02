@@ -48,7 +48,7 @@ To see why a request has a particular status, add `--evidence`:
 review-window OWNER/REPO --head-status --evidence --limit 10
 ```
 
-Two pull requests can point to the same commit. When replaying raw reviews, Review Window checks both the API parent (`pull_request_url`) and any GitHub review permalink (`html_url`) against the enclosing PR. If the permalink ends in `#pullrequestreview-42` and the review ID is 43, the report exits with code 2 before printing results. Check how the export joined reviews to pull requests. Samples can omit either link.
+Two pull requests can point to the same commit. When replaying raw reviews, Review Window checks both the API parent (`pull_request_url`) and any GitHub review permalink (`html_url`) against the enclosing PR. If the permalink ends in `#pullrequestreview-42` and the review ID is 43, the report exits with code 2 before printing results. Check how the export joined reviews to pull requests. Samples can omit either link. Starting with 0.11.1, these checks also cover GitHub’s nested `_links.pull_request.href` and `_links.html.href`. If both forms are present, they must agree on the pull request and any review ID. An export that keeps only the nested review permalink can still provide evidence and identify duplicate reviews.
 
 The optional `evidence` field gives the review's commit ID, submission time and GitHub permalink. For `current`, it picks the latest review on the observed head, even if a newer review references another commit. For `other_commit`, it shows the latest qualifying review. For `unknown`, it shows the latest review missing a valid commit ID, or the latest qualifying review if the PR head itself is missing. Ties use the first review encountered. An unreviewed PR has null evidence.
 

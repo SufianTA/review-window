@@ -753,3 +753,41 @@ class ReviewOwnership(unittest.TestCase):
         self.assertEqual(summarize(sample)["reviewed"], 1)
         del event["id"]
         self.assertEqual(summarize(sample)["reviewed"], 1)
+
+    def test_nested_parent_can_contradict_a_correct_top_level_link(self):
+        sample = self.sample("https://api.github.com/repos/org/tool/pulls/1")
+        event = sample[0]["reviews"][0]
+        event["_links"] = {"pull_request": {"href": "https://api.github.com/repos/org/tool/pulls/2"}}
+        with self.assertRaisesRegex(ValueError, "different pull request"):
+            summarize(sample)
+
+    def test_nested_permalink_cannot_claim_a_shared_commit_on_another_pull(self):
+        from review_window import head_status
+        sample = self.sample(None)
+        event = sample[0]["reviews"][0]
+        event["_links"] = {"html": {"href": "https://github.com/org/tool/pull/2#pullrequestreview-42"}}
+        with self.assertRaisesRegex(ValueError, "different pull request"):
+            head_status(sample, evidence=True)
+
+    def test_nested_and_flat_links_must_identify_the_same_review_without_id(self):
+        sample = self.sample(None)
+        event = sample[0]["reviews"][0]
+        del event["id"]
+        event["html_url"] = sample[0]["pr"]["html_url"] + "#pullrequestreview-42"
+        event["_links"] = {"html": {"href": sample[0]["pr"]["html_url"] + "#pullrequestreview-43"}}
+        with self.assertRaisesRegex(ValueError, "review ID"):
+            compact(sample)
+
+    def test_nested_links_restore_evidence_and_detect_page_overlap(self):
+        from review_window import head_status
+        sample = self.sample(None)
+        event = sample[0]["reviews"][0]
+        del event["id"], event["pull_request_url"]
+        link = sample[0]["pr"]["html_url"] + "#pullrequestreview-42"
+        event["_links"] = {"html": {"href": link},
+                           "pull_request": {"href": "https://api.github.com/repos/ORG/tool/pulls/1"}}
+        row = head_status(sample, evidence=True)["pulls"][0]
+        self.assertEqual(row["evidence"]["url"], link)
+        sample[0]["reviews"].append(dict(review(), id=42))
+        with self.assertRaisesRegex(ValueError, "duplicate review ID"):
+            summarize(sample)

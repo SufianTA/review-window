@@ -14,22 +14,32 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.11.0",
+                                 headers={"User-Agent": "review-window/0.11.1",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
 
 
-def _review_permalink(review):
-    link = review.get("html_url") or ""
-    return re.fullmatch(r"https?://github\.com/[^#]+#pullrequestreview-([0-9]+)",
-                        link.strip(), re.IGNORECASE)
+def _review_links(review, field, relation):
+    """An export may retain either or both representations from GitHub."""
+    nested = (review.get("_links") or {}).get(relation) or {}
+    for link in (review.get(field), nested.get("href")):
+        if link is not None:
+            yield link
+
+
+def _review_permalinks(review):
+    for link in _review_links(review, "html_url", "html"):
+        match = re.fullmatch(r"https?://github\.com/[^#]+#pullrequestreview-([0-9]+)",
+                             link.strip(), re.IGNORECASE)
+        if match:
+            yield match
 
 
 def _review_id(review):
     review_id = review.get("id")
     if review_id is None:
-        match = _review_permalink(review)
+        match = next(_review_permalinks(review), None)
         if not match:
             return
         review_id = match.group(1)
@@ -95,16 +105,18 @@ def timestamp(text):
 def _check_review_links(review, pr_url):
     # Raw exports can omit the API parent or mix fields from different PRs.
     # Two pull requests can share a commit, so a matching SHA is insufficient.
-    parent = review.get("pull_request_url")
-    if parent is not None and _pull_key(parent) != _pull_key(pr_url):
-        raise ValueError(f"review belongs to a different pull request: {pr_url}")
-
-    match = _review_permalink(review)
-    if match:
-        if _pull_key(match.group(0)) != _pull_key(pr_url):
+    key = _pull_key(pr_url)
+    for parent in _review_links(review, "pull_request_url", "pull_request"):
+        if _pull_key(parent) != key:
             raise ValueError(f"review belongs to a different pull request: {pr_url}")
-        if review.get("id") is not None and str(review["id"]) != match.group(1):
+
+    review_id = review.get("id")
+    for match in _review_permalinks(review):
+        if _pull_key(match.group(0)) != key:
+            raise ValueError(f"review belongs to a different pull request: {pr_url}")
+        if review_id is not None and str(review_id) != match.group(1):
             raise ValueError(f"review ID conflicts with its permalink: {pr_url}")
+        review_id = match.group(1)
 
 
 def _account_id(user):
