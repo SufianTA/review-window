@@ -14,10 +14,21 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.10.0",
+                                 headers={"User-Agent": "review-window/0.10.1",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
+
+
+def _check_review_id(review, seen_ids, location):
+    review_id = review.get("id")
+    if review_id is None:
+        return
+    # JSON booleans are not numeric IDs, even though True == 1 in Python.
+    key = (type(review_id), review_id)
+    if key in seen_ids:
+        raise ValueError(f"duplicate review ID on {location}")
+    seen_ids.add(key)
 
 
 def fetch(repository, limit=10, read=get):
@@ -48,11 +59,7 @@ def fetch(repository, limit=10, read=get):
                 raise ValueError(f"more than 1000 reviews on #{pr['number']}")
             # Overlapping pages can hide missing reviews. Do not silently deduplicate.
             for item in items:
-                review_id = item.get("id")
-                if review_id is not None:
-                    if review_id in seen_ids:
-                        raise ValueError(f"duplicate review ID on #{pr['number']}, page {page}")
-                    seen_ids.add(review_id)
+                _check_review_id(item, seen_ids, f"#{pr['number']}, page {page}")
             reviews.extend(items)
             if len(items) < 100:
                 break
@@ -70,7 +77,9 @@ def _eligible(pr, reviews):
     author = pr.get("user") or {}
     start = timestamp(pr["created_at"])
     closed = timestamp(pr["closed_at"]) if pr.get("closed_at") else None
+    seen_ids = set()
     for review in reviews:
+        _check_review_id(review, seen_ids, pr["html_url"])
         user = review.get("user") or {}
         login = (user.get("login") or "").lower()
         if author.get("id") is not None and user.get("id") is not None:

@@ -17,6 +17,32 @@ def review(hour=3, login="alex", kind="User", state="COMMENTED"):
 
 
 class Reviews(unittest.TestCase):
+    def test_duplicate_review_cannot_supply_two_commits(self):
+        from review_window import head_status
+        pr = dict(PR, head={"sha": "a"*40})
+        pair = dict(pr=pr, reviews=[dict(review(2), id=77, commit_id="b"*40),
+                                    dict(review(3), id=77, commit_id="a"*40)])
+        for report in (compact, summarize, head_status):
+            with self.subTest(report=report), self.assertRaisesRegex(ValueError, "duplicate review ID"):
+                report([pair])
+
+    def test_duplicate_raw_review_prevents_save(self):
+        pair = dict(pr=PR, reviews=[dict(review(3), id=77), dict(review(2), id=77)])
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sample.json"
+            argv = ["review-window", "--replay", "-", "--save", str(target)]
+            with patch("sys.argv", argv), patch("sys.stdin", StringIO(json.dumps([pair]))), \
+                    redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+            self.assertIn("duplicate review ID", err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+            self.assertFalse(target.exists())
+
+    def test_missing_review_ids_do_not_conflict(self):
+        for fields in ({}, {"id": None}):
+            pair = dict(pr=PR, reviews=[dict(review(4), **fields), dict(review(2), **fields)])
+            self.assertEqual(summarize([pair])["median_hours_among_reviewed"], 1)
+
     def test_duplicate_cannot_skew_python_summary(self):
         first = dict(PR, html_url="https://github.com/a/b/pull/1")
         other = dict(PR, html_url="https://github.com/a/b/pull/2")
