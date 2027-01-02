@@ -14,16 +14,28 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.10.2",
+                                 headers={"User-Agent": "review-window/0.10.3",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
 
 
+def _review_permalink(review):
+    link = review.get("html_url") or ""
+    return re.fullmatch(r"https?://github\.com/[^#]+#pullrequestreview-([0-9]+)",
+                        link.strip(), re.IGNORECASE)
+
+
 def _check_review_id(review, seen_ids, location):
     review_id = review.get("id")
     if review_id is None:
-        return
+        match = _review_permalink(review)
+        if not match:
+            return
+        review_id = match.group(1)
+    # A raw export can preserve only the link or serialize the ID as text.
+    if type(review_id) is int:
+        review_id = str(review_id)
     # JSON booleans are not numeric IDs, even though True == 1 in Python.
     key = (type(review_id), review_id)
     if key in seen_ids:
@@ -80,11 +92,9 @@ def _check_review_links(review, pr_url):
     if parent is not None and _pull_key(parent) != _pull_key(pr_url):
         raise ValueError(f"review belongs to a different pull request: {pr_url}")
 
-    link = review.get("html_url") or ""
-    match = re.fullmatch(r"https?://github\.com/[^#]+#pullrequestreview-([0-9]+)",
-                         link.strip(), re.IGNORECASE)
+    match = _review_permalink(review)
     if match:
-        if _pull_key(link) != _pull_key(pr_url):
+        if _pull_key(match.group(0)) != _pull_key(pr_url):
             raise ValueError(f"review belongs to a different pull request: {pr_url}")
         if review.get("id") is not None and str(review["id"]) != match.group(1):
             raise ValueError(f"review ID conflicts with its permalink: {pr_url}")

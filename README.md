@@ -73,7 +73,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.10.2 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.10.3 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
@@ -104,7 +104,7 @@ review-window mitodl/ocw-studio --limit 5 --save studio.json
 review-window --replay courses.json --replay studio.json --target-hours 24 --save combined.json
 ```
 
-Starting with 0.10.1, raw replay checks for repeated review IDs within each pull request, just as a live fetch checks for overlapping pages. A repeated ID could make a review on an older commit appear to cover the current head. Replay exits with code 2 before saving a sample. Check the source pages for overlaps and missing records. Multiple reviews by the same person are fine, and fixtures can omit IDs.
+Starting with 0.10.1, raw replay checks for repeated review IDs within each pull request, just as a live fetch checks for overlapping pages. A repeated ID could make a review on an older commit appear to cover the current head. Replay exits with code 2 before saving a sample. Check the source pages for overlaps and missing records. Version 0.10.3 recognizes the same ID as a number, a string or a GitHub review permalink when the ID field is missing. Reviews without either identifier remain separate. Multiple reviews by the same person are fine.
 
 Each pull request gets one vote in the median. Starting with 0.10.0, the Python functions `summarize`, `snapshot`, `changes`, `compact` and `windows` also raise `ValueError` for a repeated pull request. Give distinct test fixtures distinct URLs, even when they share the same timestamps.
 

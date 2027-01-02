@@ -17,6 +17,26 @@ def review(hour=3, login="alex", kind="User", state="COMMENTED"):
 
 
 class Reviews(unittest.TestCase):
+    def test_duplicate_review_across_export_formats(self):
+        from review_window import head_status
+        url = "https://github.com/org/tool/pull/1"
+        pr = dict(PR, html_url=url, head={"sha": "a"*40})
+        link = {"html_url": url + "#pullrequestreview-42"}
+        for old, new in (({"id": 42}, link), (link, link), ({"id": "42"}, {"id": 42})):
+            events = [dict(review(3), commit_id="b"*40, **old),
+                      dict(review(2), commit_id="a"*40, **new)]
+            for report in (compact, summarize, head_status):
+                with self.subTest(old=old, new=new, report=report), \
+                        self.assertRaisesRegex(ValueError, "duplicate review ID"):
+                    report([dict(pr=pr, reviews=events)])
+
+    def test_distinct_review_permalinks_without_ids(self):
+        url = "https://github.com/org/tool/pull/1"
+        events = [dict(review(hour), html_url=url + f"#pullrequestreview-{hour}")
+                  for hour in (3, 2)]
+        pair = dict(pr=dict(PR, html_url=url), reviews=events)
+        self.assertEqual(summarize([pair])["median_hours_among_reviewed"], 1)
+
     def test_duplicate_review_cannot_supply_two_commits(self):
         from review_window import head_status
         pr = dict(PR, head={"sha": "a"*40})
