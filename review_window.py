@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.9.1",
+                                 headers={"User-Agent": "review-window/0.10.0",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -101,6 +101,26 @@ def _window(pr, reviews):
 
 
 def windows(pairs):
+    """Count each non-draft pull once, including direct calls from Python."""
+    yield from _unique_windows(pairs, set())
+
+
+def _unique_windows(pairs, seen, location=""):
+    for row in _windows(pairs):
+        _record_pull(row["html_url"], seen, location)
+        yield row
+
+
+def _record_pull(url, seen, location=""):
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("missing pull request URL")
+    key = _pull_key(url)
+    if key in seen:
+        raise ValueError(f"duplicate pull request{location}: {url}")
+    seen.add(key)
+
+
+def _windows(pairs):
     if isinstance(pairs, dict):
         if pairs.get("format") != "review-window/v1" or not isinstance(pairs.get("windows"), list):
             raise ValueError("unknown sample format")
@@ -256,12 +276,7 @@ def head_status(pairs, *, reviewer=None, evidence=False):
         if pr.get("draft") or pr.get("closed_at") or pr.get("state") == "closed":
             continue
         url = pr["html_url"]
-        if not isinstance(url, str) or not url.strip():
-            raise ValueError("missing pull request URL")
-        key = _pull_key(url)
-        if key in seen:
-            raise ValueError(f"duplicate pull request: {url}")
-        seen.add(key)
+        _record_pull(url, seen)
         if not isinstance(pair["reviews"], (list, tuple)):
             raise ValueError("expected a list of reviews in the sample")
         head = _revision((pr.get("head") or {}).get("sha"))
@@ -316,12 +331,8 @@ def replay(paths):
     seen = set()
     rows = []
     for path, sample in _samples(paths):
-        for row in windows(sample):
+        for row in _unique_windows(sample, seen, f" in {path}"):
             _outcome(row)
-            url = _pull_key(row["html_url"])
-            if url in seen:
-                raise ValueError(f"duplicate pull request in {path}: {row['html_url']}")
-            seen.add(url)
             rows.append(row)
     return {"format": "review-window/v1", "windows": rows}
 

@@ -17,6 +17,26 @@ def review(hour=3, login="alex", kind="User", state="COMMENTED"):
 
 
 class Reviews(unittest.TestCase):
+    def test_duplicate_cannot_skew_python_summary(self):
+        first = dict(PR, html_url="https://github.com/a/b/pull/1")
+        other = dict(PR, html_url="https://github.com/a/b/pull/2")
+        pairs = [dict(pr=first, reviews=[review(2)]),
+                 dict(pr=other, reviews=[review(10)])]
+        self.assertEqual(summarize(iter(pairs))["median_hours_among_reviewed"], 5)
+        alias = dict(first, html_url="https://api.github.com/repos/A/b/pulls/1")
+        pairs.append(dict(pr=alias, reviews=[review(2)]))
+        with self.assertRaisesRegex(ValueError, "duplicate pull request"):
+            summarize(iter(pairs))
+
+    def test_overlapping_saved_windows_do_not_double_the_queue(self):
+        from review_window import changes
+        saved = compact([dict(pr=PR, reviews=[])])
+        saved["windows"] *= 2
+        for report in [compact, lambda data: snapshot(data, "2026-02-01T05:00Z"),
+                       lambda data: changes(data, "2026-02-01T02:00Z", "2026-02-01T05:00Z")]:
+            with self.subTest(report=report), self.assertRaisesRegex(ValueError, "duplicate pull request"):
+                report(saved)
+
     def test_exclude_bots_self_pending_and_missing_author(self):
         ignored = [review(login="CONTRIBUTOR"), review(kind="Bot"),
                    review(login="build[bot]"), review(state="PENDING"), {"user": None}]
@@ -28,9 +48,9 @@ class Reviews(unittest.TestCase):
         self.assertIsNone(first_review(pr, [review(5)])["hours"])
 
     def test_zero_time_and_unreviewed_work(self):
-        pairs = [dict(pr=PR, reviews=[review(1)]), dict(pr=PR, reviews=[]),
+        pairs = [dict(pr=PR, reviews=[review(1)]), dict(pr=dict(PR, html_url="waiting"), reviews=[]),
                  dict(pr=dict(PR, draft=True), reviews=[review(3)]),
-                 dict(pr=dict(PR, closed_at=PR["created_at"]), reviews=[])]
+                 dict(pr=dict(PR, html_url="closed", closed_at=PR["created_at"]), reviews=[])]
         result = summarize(pairs)
         self.assertEqual(result["eligible"], 3)
         self.assertEqual(result["waiting"], 1)
@@ -58,7 +78,7 @@ class Reviews(unittest.TestCase):
     def test_replay_excludes_future_events(self):
         future = "2026-02-01T08:00:00Z"
         pairs = [dict(pr=dict(PR, closed_at=future), reviews=[review(7)]),
-                 dict(pr=dict(PR, created_at=future), reviews=[]),
+                 dict(pr=dict(PR, html_url="later", created_at=future), reviews=[]),
                  dict(pr=dict(PR, draft=True), reviews=[review(2)])]
         result = snapshot(pairs, "2026-02-01T00:00:00-05:00", 3)
         self.assertEqual(result["eligible"], 1)
@@ -66,8 +86,9 @@ class Reviews(unittest.TestCase):
 
     def test_deadline_and_closure(self):
         cutoff = "2026-02-01T05:00Z"
-        pairs = [dict(pr=PR, reviews=[review(3)]), dict(pr=PR, reviews=[review(5)]),
-                 dict(pr=dict(PR, closed_at=cutoff), reviews=[]),
+        pairs = [dict(pr=dict(PR, html_url="first"), reviews=[review(3)]),
+                 dict(pr=dict(PR, html_url="second"), reviews=[review(5)]),
+                 dict(pr=dict(PR, html_url="closed", closed_at=cutoff), reviews=[]),
                  dict(pr=dict(PR, created_at="2026-02-01T03:00Z", html_url="new"), reviews=[]),
                  dict(pr=PR, reviews=[review(kind="Bot")])]
         result = snapshot(pairs, cutoff, 2)
@@ -102,8 +123,8 @@ class Reviews(unittest.TestCase):
 
     def test_replay_at_earlier_cutoffs(self):
         pairs = [dict(pr=PR, reviews=[review(3)]),
-                 dict(pr=dict(PR, closed_at="2026-02-01T04:00Z"), reviews=[]),
-                 dict(pr=dict(PR, created_at="2026-02-01T04:00Z"), reviews=[])]
+                 dict(pr=dict(PR, html_url="closed", closed_at="2026-02-01T04:00Z"), reviews=[]),
+                 dict(pr=dict(PR, html_url="later", created_at="2026-02-01T04:00Z"), reviews=[])]
         saved = compact(iter(pairs))
         self.assertEqual(summarize(pairs), summarize(saved))
         for hour in range(6):

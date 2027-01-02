@@ -73,7 +73,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.9.1 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.10.0 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.
@@ -104,7 +104,9 @@ review-window mitodl/ocw-studio --limit 5 --save studio.json
 review-window --replay courses.json --replay studio.json --target-hours 24 --save combined.json
 ```
 
-Each pull request gets one vote in the median. You can mix raw fixtures and saved samples and use `-` for standard input once. A repeated pull request URL, ignoring case and surrounding spaces, stops the command with exit code 2 before it prints a report or writes a file. For github.com, a review link such as `/pull/48#pullrequestreview-123`, the Files tab and `/pull/48` all identify the same pull request. A PR copied from the issue tracker as `/issues/48` also matches `/pull/48` in that repository. The same rule covers GitHub REST links ending in `/repos/OWNER/REPO/pulls/48` or `/repos/OWNER/REPO/issues/48`. This matching is offline and assumes each input row describes a PR. The URL in the saved sample stays intact. Use separate invocations for overlapping snapshots of the same project.
+Each pull request gets one vote in the median. Starting with 0.10.0, the Python functions `summarize`, `snapshot`, `changes`, `compact` and `windows` also raise `ValueError` for a repeated pull request. Give distinct test fixtures distinct URLs, even when they share the same timestamps.
+
+You can mix raw fixtures and saved samples and use `-` for standard input once. A repeated pull request URL, ignoring case and surrounding spaces, stops the command with exit code 2 before it prints a report or writes a file. For github.com, a review link such as `/pull/48#pullrequestreview-123`, the Files tab and `/pull/48` all identify the same pull request. A PR copied from the issue tracker as `/issues/48` also matches `/pull/48` in that repository. The same rule covers GitHub REST links ending in `/repos/OWNER/REPO/pulls/48` or `/repos/OWNER/REPO/issues/48`. This matching is offline and assumes each input row describes a PR. The URL in the saved sample stays intact. Use separate invocations for overlapping snapshots of the same project.
 
 ## What changed between two checks?
 
