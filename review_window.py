@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.10.3",
+                                 headers={"User-Agent": "review-window/0.10.4",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -100,8 +100,19 @@ def _check_review_links(review, pr_url):
             raise ValueError(f"review ID conflicts with its permalink: {pr_url}")
 
 
+def _account_id(user):
+    """Compare GitHub account IDs across numeric and text exports."""
+    value = user.get("id")
+    if type(value) is int and value > 0:
+        return str(value)
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value):
+        return value
+    return None
+
+
 def _eligible(pr, reviews):
     author = pr.get("user") or {}
+    author_id = _account_id(author)
     start = timestamp(pr["created_at"])
     closed = timestamp(pr["closed_at"]) if pr.get("closed_at") else None
     seen_ids = set()
@@ -109,8 +120,9 @@ def _eligible(pr, reviews):
         _check_review_id(review, seen_ids, pr["html_url"])
         user = review.get("user") or {}
         login = (user.get("login") or "").lower()
-        if author.get("id") is not None and user.get("id") is not None:
-            same_user = author["id"] == user["id"]
+        reviewer_id = _account_id(user)
+        if author_id is not None and reviewer_id is not None:
+            same_user = author_id == reviewer_id
         else:
             same_user = login == (author.get("login") or "").lower()
         if user.get("type") != "User" or not login or login.endswith("[bot]") or same_user:

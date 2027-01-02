@@ -60,7 +60,7 @@ Offline use requires raw PR and review pairs with `pr.head.sha` and `reviews[].c
 
 ## What counts
 
-The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. The self-review check compares account IDs when available, so a renamed author is still recognized. Otherwise it compares logins without regard to case. If the author's account has been deleted, the self-review filter may be incomplete.
+The clock starts at creation. A review must be a submitted review by another account classified as User, excluding bot suffixes. Dismissed reviews still count as having taken place. A thread comment alone does not qualify. Service accounts that look like people can count. The self-review check compares account IDs when available, so a renamed author is still recognized. As of 0.10.4, a positive integer and its decimal string (for example, 42 and `"42"`) identify the same account across exports. If either ID is missing or invalid, the check compares logins without regard to case. If the author's account has been deleted, the self-review filter may be incomplete.
 
 The sample is the most recent 1–30 pull requests by creation date. It excludes current drafts but includes time spent in a draft before being marked ready. The closing timestamp bounds the review window for closed requests. Reopens are not modeled separately. Open, unreviewed requests have no artificial wait of zero. Use the counts to interpret the median. A sample this small is a starting point for inspecting individual reviews.
 
@@ -73,7 +73,7 @@ Version 0.2 adds an oldest-first queue. Run it on a repository or replay a saved
 ```sh
 review-window OWNER/REPO --limit 20 --target-hours 24
 review-window --replay example.json --as-of 2026-05-02T12:00Z --target-hours 24
-docker run --rm ghcr.io/sufianta/review-window:0.10.3 --replay example.json --as-of 2026-05-02T12:00Z
+docker run --rm ghcr.io/sufianta/review-window:0.10.4 --replay example.json --as-of 2026-05-02T12:00Z
 ```
 
 The example has one timely review, one closure without review, and one open PR waiting 26 hours. A review exactly at the deadline counts as on time. An open PR becomes overdue only after the deadline. Closed PRs with no review have a separate count.

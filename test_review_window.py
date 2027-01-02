@@ -149,6 +149,26 @@ class Reviews(unittest.TestCase):
         with self.assertRaises(ValueError):
             snapshot([], "2026-02-01T05:00")
 
+    def test_account_ids_across_json_exports(self):
+        from review_window import head_status
+        for author_id, reviewer_id in ((5, "5"), ("5", 5)):
+            with self.subTest(author_id=author_id):
+                pr = dict(PR, user={"id": author_id, "login": "new-name"}, head={"sha": "a"*40})
+                own = dict(review(2, login="old-name"), commit_id="a"*40)
+                own["user"]["id"] = reviewer_id
+                other = dict(review(4), commit_id="b"*40)
+                other["user"]["id"] = "6"
+                pair = dict(pr=pr, reviews=[own, other])
+                self.assertEqual(first_review(pr, [own])["outcome"], "waiting")
+                self.assertEqual(summarize([pair])["median_hours_among_reviewed"], 3)
+                self.assertEqual(head_status([pair])["pulls"][0]["status"], "other_commit")
+
+    def test_boolean_is_not_account_one(self):
+        pr = dict(PR, user={"id": 1, "login": "owner"})
+        external = review()
+        external["user"]["id"] = True
+        self.assertEqual(first_review(pr, [external])["outcome"], "reviewed")
+
     def test_stable_identity_across_login_changes(self):
         pr = dict(PR, user={"id": 5, "login": "new-name"})
         renamed = review(login="old-name")
