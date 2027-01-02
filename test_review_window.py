@@ -667,3 +667,32 @@ class ReviewOwnership(unittest.TestCase):
     def test_equivalent_api_link_and_missing_field(self):
         for url in ("https://api.github.com/repos/ORG/Tool/pulls/1", None):
             self.assertEqual(summarize(self.sample(url))["reviewed"], 1)
+
+    def test_permalink_alone_identifies_the_wrong_pull(self):
+        sample = self.sample(None)
+        event = sample[0]["reviews"][0]
+        del event["pull_request_url"]
+        event["html_url"] = "https://github.com/org/tool/pull/2#pullrequestreview-42"
+        with self.assertRaisesRegex(ValueError, "different pull request"):
+            summarize(sample)
+
+    def test_contradictory_permalink_cannot_supply_head_evidence(self):
+        sample = self.sample("https://api.github.com/repos/org/tool/pulls/1")
+        for path in ("other/tool/pull/1#pullrequestreview-42",
+                     "org/tool/pull/1#pullrequestreview-43"):
+            sample[0]["reviews"][0]["html_url"] = "https://github.com/" + path
+            with self.subTest(path=path), \
+                    patch("sys.argv", ["review-window", "--head-status", "--evidence", "--replay", "-"]), \
+                    patch("sys.stdin", StringIO(json.dumps(sample))), \
+                    redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("review", err.getvalue())
+
+    def test_matching_permalink_with_and_without_numeric_id(self):
+        sample = self.sample("https://api.github.com/repos/org/tool/pulls/1")
+        event = sample[0]["reviews"][0]
+        event["html_url"] = "https://github.com/ORG/Tool/pull/1#pullrequestreview-42"
+        self.assertEqual(summarize(sample)["reviewed"], 1)
+        del event["id"]
+        self.assertEqual(summarize(sample)["reviewed"], 1)

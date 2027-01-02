@@ -14,7 +14,7 @@ import urllib.request
 def get(path):
     """Read only the public API. No credentials, cookies, or local Git config."""
     req = urllib.request.Request("https://api.github.com/repos/" + path,
-                                 headers={"User-Agent": "review-window/0.10.1",
+                                 headers={"User-Agent": "review-window/0.10.2",
                                           "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)
@@ -73,6 +73,23 @@ def timestamp(text):
     return dt
 
 
+def _check_review_links(review, pr_url):
+    # Raw exports can omit the API parent or mix fields from different PRs.
+    # Two pull requests can share a commit, so a matching SHA is insufficient.
+    parent = review.get("pull_request_url")
+    if parent is not None and _pull_key(parent) != _pull_key(pr_url):
+        raise ValueError(f"review belongs to a different pull request: {pr_url}")
+
+    link = review.get("html_url") or ""
+    match = re.fullmatch(r"https?://github\.com/[^#]+#pullrequestreview-([0-9]+)",
+                         link.strip(), re.IGNORECASE)
+    if match:
+        if _pull_key(link) != _pull_key(pr_url):
+            raise ValueError(f"review belongs to a different pull request: {pr_url}")
+        if review.get("id") is not None and str(review["id"]) != match.group(1):
+            raise ValueError(f"review ID conflicts with its permalink: {pr_url}")
+
+
 def _eligible(pr, reviews):
     author = pr.get("user") or {}
     start = timestamp(pr["created_at"])
@@ -92,11 +109,7 @@ def _eligible(pr, reviews):
             continue
         if not review.get("submitted_at"):
             continue
-        # Two PRs can share a head commit. Check the API's parent link before
-        # attributing a review to the PR it was grouped with in a raw sample.
-        parent = review.get("pull_request_url")
-        if parent is not None and _pull_key(parent) != _pull_key(pr["html_url"]):
-            raise ValueError(f"review belongs to a different pull request: {pr['html_url']}")
+        _check_review_links(review, pr["html_url"])
         when = timestamp(review["submitted_at"])
         if when >= start and (closed is None or when <= closed):
             yield when, review
